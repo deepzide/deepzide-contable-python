@@ -2602,6 +2602,8 @@ components:
         no la emitió.'
     Receptor:
       type: object
+      description: Con tipo_documento RUT (una empresa) también son obligatorios direccion y ciudad, su domicilio
+        fiscal.
       required:
       - tipo_documento
       - documento

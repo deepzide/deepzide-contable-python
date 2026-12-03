@@ -128,7 +128,13 @@ result = client.emissions.create(
         "tipo_comprobante": "111",
         "fecha_emision": dt.date(2026, 12, 2),
         "moneda": "UYU",
-        "receptor": {"tipo_documento": "RUT", "documento": "207361370040", "nombre": "Cliente S.A."},
+        "receptor": {
+            "tipo_documento": "RUT",
+            "documento": "207361370040",
+            "nombre": "Cliente S.A.",
+            "direccion": "Av. Italia 1234",  # una empresa (RUT): dirección y ciudad obligatorias
+            "ciudad": "Montevideo",
+        },
         "lineas": [
             {
                 "descripcion": "Ventanas",
@@ -157,7 +163,13 @@ client.emissions.create(
         "tipo_comprobante": "181",
         "fecha_emision": dt.date(2026, 12, 2),
         "tipo_traslado": "venta",  # o "interno": entre locales propios, sin receptor
-        "receptor": {"tipo_documento": "RUT", "documento": "207361370040", "nombre": "Cliente S.A."},
+        "receptor": {
+            "tipo_documento": "RUT",
+            "documento": "207361370040",
+            "nombre": "Cliente S.A.",
+            "direccion": "Av. Italia 1234",  # una empresa (RUT): dirección y ciudad obligatorias
+            "ciudad": "Montevideo",
+        },
         "lineas": [{"descripcion": "Perfil PGC 90 x 6 m", "cantidad": 40, "unidad": "un"}],
         "origen": {"sistema": "mi-erp", "id_externo": f"REM-{delivery.id}"},
     }
