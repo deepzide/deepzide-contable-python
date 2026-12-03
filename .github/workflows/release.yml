@@ -1,11 +1,18 @@
-# Publishes to PyPI when a version tag is pushed (v1.0.0, v1.1.0rc1…), with PyPI's Trusted Publishing:
-# no token is stored anywhere. PyPI must list this repository, this workflow and the `pypi` environment as a
-# trusted publisher of the project (see RELEASING.md).
+# Publishes a version with Trusted Publishing: no token is stored anywhere (see RELEASING.md).
+#
+# - A version tag (v1.0.0, v1.1.0rc1…) publishes to TestPyPI, installs it back from there, and only then
+#   publishes to PyPI.
+# - Running the workflow by hand (Actions → release → Run workflow) is a rehearsal: it publishes to TestPyPI
+#   only. The tag run later skips that version on TestPyPI, since an index never accepts the same file twice.
+#
+# PyPI and TestPyPI must each list this repository, this workflow and its environment (`pypi`, `testpypi`) as a
+# trusted publisher of the project.
 name: release
 
 on:
   push:
     tags: ["v*"]
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -14,18 +21,25 @@ jobs:
   build:
     name: check and build
     runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
     steps:
       - uses: actions/checkout@v5
       - uses: astral-sh/setup-uv@v6
         with:
           python-version: "3.12"
-      - name: The tag is the package version
+      - name: The package version (and the tag, on a tag run)
+        id: version
         run: |
-          tag="${GITHUB_REF_NAME#v}"
           project=$(uv version --short)
           code=$(sed -n 's/^__version__ = "\(.*\)"/\1/p' src/deepzide_contable/__init__.py)
-          echo "tag=$tag pyproject=$project __version__=$code"
-          test "$tag" = "$project" && test "$tag" = "$code"
+          echo "pyproject=$project __version__=$code"
+          test "$project" = "$code"
+          if [ "$GITHUB_REF_TYPE" = "tag" ]; then
+            echo "tag=${GITHUB_REF_NAME#v}"
+            test "${GITHUB_REF_NAME#v}" = "$project"
+          fi
+          echo "version=$project" >> "$GITHUB_OUTPUT"
       - run: uv sync --locked
       - run: uv run ruff check .
       - run: uv run mypy src tests
@@ -36,9 +50,51 @@ jobs:
           name: dist
           path: dist/
 
+  testpypi:
+    name: publish to TestPyPI
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: testpypi
+      url: https://test.pypi.org/project/deepzide-contable/
+    permissions:
+      id-token: write  # Trusted Publishing
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: dist
+          path: dist/
+      - uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          repository-url: https://test.pypi.org/legacy/
+          skip-existing: true
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - name: Install it back from TestPyPI
+        env:
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          python -m venv /tmp/check
+          # The index can take a minute to list a new file.
+          for attempt in 1 2 3 4 5 6 7 8 9 10; do
+            if /tmp/check/bin/pip install --no-cache-dir --index-url https://test.pypi.org/simple/ \
+                "deepzide-contable==$VERSION"; then
+              break
+            fi
+            test "$attempt" -lt 10
+            sleep 30
+          done
+          cd /tmp && /tmp/check/bin/python -c "
+          import deepzide_contable, os
+          assert deepzide_contable.__version__ == os.environ['VERSION'], deepzide_contable.__version__
+          print('deepzide-contable', deepzide_contable.__version__, 'installs from TestPyPI')
+          "
+
   publish:
     name: publish to PyPI
-    needs: build
+    if: github.ref_type == 'tag'
+    needs: testpypi
     runs-on: ubuntu-latest
     environment:
       name: pypi

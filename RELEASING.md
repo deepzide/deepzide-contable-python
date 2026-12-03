@@ -1,18 +1,25 @@
 # Cómo se publica una versión
 
-La publicación en PyPI la hace el workflow `release.yml` al subir un tag `v*`, con **Trusted Publishing**: GitHub y PyPI se reconocen sin tokens ni contraseñas.
+La publicación la hace el workflow `release.yml` con **Trusted Publishing**: GitHub y los índices se reconocen sin tokens ni contraseñas.
 
-## Una sola vez: registrar el publicador de confianza
+- **Al subir un tag `v*`:** corre las pruebas, publica en [TestPyPI](https://test.pypi.org/project/deepzide-contable/), instala el paquete desde allí para comprobarlo y, si todo está bien, publica en [PyPI](https://pypi.org/project/deepzide-contable/).
+- **Al correrlo a mano** (**Actions → release → Run workflow**): es un ensayo que publica solo en TestPyPI. Cuando después se sube el tag de esa misma versión, TestPyPI ya la tiene y el workflow sigue de largo hasta PyPI.
 
-1. En PyPI, con la cuenta del autor (con 2FA activado): **Your account → Publishing → Add a new pending publisher**.
-2. Completar:
-   - **PyPI project name:** `deepzide-contable`
-   - **Owner:** `deepzide`
-   - **Repository name:** `deepzide-contable-python`
-   - **Workflow name:** `release.yml`
-   - **Environment name:** `pypi`
-3. En GitHub, en el repo (lo hace un administrador): **Settings → Environments → New environment** `pypi`. Recomendado: en *Deployment protection rules*, exigir la aprobación de un responsable antes de publicar.
-4. Con la primera publicación, el proyecto queda creado en PyPI a nombre de la cuenta que registró el publicador. Después, en **Manage → Collaborators**, se agrega como *Owner* o *Maintainer* una cuenta de DeepZide.
+## Una sola vez: registrar los publicadores de confianza
+
+1. En PyPI y en TestPyPI (son cuentas separadas), con la cuenta del autor y 2FA activado: **Your account → Publishing → Add a new pending publisher → GitHub**.
+2. Completar, igual en los dos salvo el environment:
+
+   | Campo | PyPI | TestPyPI |
+   |---|---|---|
+   | PyPI project name | `deepzide-contable` | `deepzide-contable` |
+   | Owner | `deepzide` | `deepzide` |
+   | Repository name | `deepzide-contable-python` | `deepzide-contable-python` |
+   | Workflow name | `release.yml` | `release.yml` |
+   | Environment name | `pypi` | `testpypi` |
+
+3. En GitHub, en el repo (lo hace un administrador): **Settings → Environments → New environment**, uno `pypi` y otro `testpypi`. Recomendado: en `pypi`, en *Deployment protection rules*, exigir la aprobación de un responsable antes de publicar; `testpypi` puede quedar sin aprobación.
+4. Con la primera publicación, cada proyecto queda creado a nombre de la cuenta que registró el publicador. Después, en PyPI, en **Manage → Collaborators**, se agrega como *Owner* o *Maintainer* una cuenta de DeepZide.
 
 ## Cada versión
 
@@ -26,6 +33,6 @@ La publicación en PyPI la hace el workflow `release.yml` al subir un tag `v*`, 
    git push origin v1.0.0rc1
    ```
 
-5. El workflow corre las pruebas, construye el paquete y, si el environment `pypi` pide aprobación, espera a que alguien la dé en **Actions**. Después publica en https://pypi.org/project/deepzide-contable/.
+5. El workflow corre las pruebas, construye el paquete, lo publica en TestPyPI y lo instala desde allí. Si el environment `pypi` pide aprobación, espera a que alguien la dé en **Actions**; después publica en https://pypi.org/project/deepzide-contable/.
 
-Una versión publicada en PyPI no se puede reemplazar: un error se corrige con una versión nueva.
+Una versión publicada no se puede reemplazar, ni en PyPI ni en TestPyPI: un error se corrige con una versión nueva.
