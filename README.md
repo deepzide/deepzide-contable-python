@@ -1,0 +1,283 @@
+# deepzide-contable
+
+[![PyPI](https://img.shields.io/pypi/v/deepzide-contable)](https://pypi.org/project/deepzide-contable/)
+[![Python](https://img.shields.io/pypi/pyversions/deepzide-contable)](https://pypi.org/project/deepzide-contable/)
+[![Licencia](https://img.shields.io/badge/licencia-Apache--2.0-blue)](https://github.com/deepzide/deepzide-contable-python/blob/main/LICENSE)
+
+Cliente de Python del conector del **Servicio de Contabilidad DeepZide**: con él, un ERP o cualquier sistema envía sus comprobantes, terceros y emisiones de CFE al servicio contable, y recibe lo que pasa allí.
+
+- **Contrato:** [`contable-conector-v1`](https://github.com/deepzide/deepzide-contable-python/blob/main/contract/contable-conector-v1.openapi.yaml) (OpenAPI 3.1). Cualquier sistema puede integrarse también llamando a la API directamente; el SDK lo resuelve por usted en Python.
+- **Sin dependencias:** solo usa la biblioteca estándar.
+- **Requisitos:** Python 3.11 o superior.
+- **Tipado:** las formas del contrato son `TypedDict` con los nombres en español del contrato. Incluye `py.typed`.
+- **Credenciales:** las da un administrador de la organización en el servicio contable (`client_id` y `client_secret` del conector).
+
+Cubre las operaciones de la **fase 1** (documentos, terceros, plan de cuentas, centros de costo, mapeo de locales, eventos y suscripciones) y la **emisión de CFE** (fase 2). Las de tesorería, órdenes de compra y remitos (fase 3) se agregan cuando el servicio las publique.
+
+## Instalación
+
+```bash
+pip install deepzide-contable
+```
+
+o con `uv add deepzide-contable`.
+
+## Qué resuelve el SDK y qué queda del lado del sistema
+
+| El SDK | El sistema conectado |
+|---|---|
+| Pide el token OAuth2 y lo renueva antes de que venza, o una vez si el servicio responde 401 | Guarda el `client_id` y el `client_secret` de su credencial |
+| Pone `DZ-Razon-Social`, `Idempotency-Key` y el JSON con montos como texto decimal y fechas ISO | Arma el documento con sus datos (el mapeo) |
+| Reintenta lo pasajero (red, 408, 429 con `Retry-After`, 5xx), siempre con la misma clave | Decide **cuándo** enviar: al emitir, en una tarea periódica o desde una outbox |
+| Convierte cada rechazo en una excepción con el `codigo` del contrato | Decide qué hacer con un rechazo (corregir el dato, avisar a una persona) |
+| Recorre las páginas por cursor | Guarda la última `secuencia` de eventos que procesó |
+| Verifica la firma de los webhooks | Aplica el evento (el asiento registrado, un tercero nuevo) y responde |
+
+## Uso
+
+### Cliente
+
+```python
+from deepzide_contable import ConnectorClient
+
+client = ConnectorClient(
+    "https://contable.deepzide.com/api/connector",
+    client_id="dzc_...",
+    client_secret="dzs_...",
+    legal_entity_id="9b2f...",  # la razón social por defecto (DZ-Razon-Social)
+)
+```
+
+- **Un cliente por credencial.** Se puede compartir entre hilos.
+- **Otra razón social:** `client.for_legal_entity(otra_id)` devuelve el mismo cliente, con el mismo token, apuntando a otra razón social.
+- **Por llamada:** cada operación acepta `legal_entity_id=...`.
+
+### Maestros
+
+```python
+client.masters.map_units(
+    [
+        {"sistema": "mi-erp", "unidad_externa": "casa-central", "razon_social_id": "9b2f..."},
+    ]
+)
+client.counterparties.replicate(
+    "mi-erp",
+    "CLI-0042",
+    {
+        "id_fiscal": "214000000016",
+        "nombre": "UTE",
+        "roles": ["proveedor"],
+        "pais": "UY",
+        "version_externa": 7,
+    },
+)
+cuentas = client.masters.chart_of_accounts()
+```
+
+Para `version_externa` se usa un número que crezca con cada cambio del registro en el ERP, por ejemplo el timestamp de `updated_at` en segundos o la cantidad de versiones de su historial. Una versión igual o menor a la ya aplicada se ignora: reenviar es seguro.
+
+### Documentos
+
+```python
+from decimal import Decimal
+import datetime as dt
+
+result = client.documents.create(
+    {
+        "tipo": "factura",
+        "direccion": "venta",
+        "fiscal": {
+            "pais": "UY",
+            "tipo_comprobante": "111",
+            "serie": "A",
+            "numero": "1234",
+            "fecha_emision": dt.date(2026, 11, 30),
+        },
+        "tercero": {"sistema": "mi-erp", "id_externo": "CLI-0042"},
+        "moneda": "UYU",
+        "totales": {"neto": Decimal("1000.00"), "impuestos": Decimal("220.00"), "total": Decimal("1220.00")},
+        "lineas": [
+            {
+                "descripcion": "Ventanas de aluminio",
+                "cantidad": 1,
+                "precio_unitario": Decimal("1000.00"),
+                "importe_neto": Decimal("1000.00"),
+                "impuesto_codigo": "IVA_BASICO",
+            }
+        ],
+        "impuestos": [{"codigo": "IVA_BASICO", "tasa": "22", "base": Decimal("1000.00"), "importe": Decimal("220.00")}],
+        "origen": {"sistema": "mi-erp", "id_externo": str(invoice.id)},
+        "version_externa": 1,
+    }
+)
+result.created  # True: documento nuevo (202); False: ya estaba (200)
+result.documento["estado_contable"]
+```
+
+- **Idempotencia:** sin `idempotency_key`, la clave es `documento:<sistema>:<id_externo>:v<version>`. Si el proceso se cae a mitad de camino y el documento se reenvía, el servicio devuelve la misma respuesta y no crea otro.
+- **Una versión nueva:** con `version_externa` mayor, reemplaza a la anterior mientras no esté registrada. Si ya está registrada, responde `ConflictError` con código `DOCUMENTO_REGISTRADO`: un cambio de importes va como nota de crédito o débito.
+- **Reclasificar:** `client.documents.correct(id, {"version_externa": 2, "motivo": "...", "lineas": [...]})` cambia centro de costo, local o cuenta sugerida.
+- **Consultar:** `client.documents.find_by_external_id("mi-erp", str(invoice.id))` devuelve el documento, o `None` si no está. `client.documents.list(estado_contable="registrado", modificado_desde=...)` recorre todas las páginas.
+- **Confirmar:** `client.documents.acknowledge(id, {"destino": "mi-erp", "referencia_externa": "ASI-77"})` confirma que el ERP aplicó un documento registrado.
+
+### Emitir un CFE
+
+```python
+result = client.emissions.create(
+    {
+        "tipo_comprobante": "111",
+        "fecha_emision": dt.date(2026, 12, 2),
+        "moneda": "UYU",
+        "receptor": {"tipo_documento": "RUT", "documento": "207361370040", "nombre": "Cliente S.A."},
+        "lineas": [
+            {
+                "descripcion": "Ventanas",
+                "cantidad": 1,
+                "precio_unitario": Decimal("1000.00"),
+                "impuesto_codigo": "IVA_BASICO",
+            }
+        ],
+        "origen": {"sistema": "mi-erp", "id_externo": str(invoice.id)},
+    }
+)
+result.emision["estado"]  # "solicitada": se emite en segundo plano
+client.emissions.get(result.emision["id"])["estado"]  # luego "enviada" y "aceptada"
+```
+
+- **Quién emite:** el servicio, con el proveedor de facturación de la razón social, que el ERP nunca ve.
+- **Sin duplicados:** la clave por defecto es `emision:<sistema>:<id_externo>`, y el mismo origen siempre devuelve la primera emisión.
+- **Avisos:** los eventos `cfe.emitido`, `cfe.aceptado`, `cfe.rechazado` y `cfe.fallido` informan cada cambio.
+- **Contabilidad:** una emisión aceptada entra sola a la contabilidad como venta. El ERP no necesita mandar esa factura aparte.
+
+**e-Remito** (CFE 181), en cada entrega de mercadería. No lleva montos ni entra a la contabilidad:
+
+```python
+client.emissions.create(
+    {
+        "tipo_comprobante": "181",
+        "fecha_emision": dt.date(2026, 12, 2),
+        "tipo_traslado": "venta",  # o "interno": entre locales propios, sin receptor
+        "receptor": {"tipo_documento": "RUT", "documento": "207361370040", "nombre": "Cliente S.A."},
+        "lineas": [{"descripcion": "Perfil PGC 90 x 6 m", "cantidad": 40, "unidad": "un"}],
+        "origen": {"sistema": "mi-erp", "id_externo": f"REM-{delivery.id}"},
+    }
+)
+```
+
+**PDF** de lo emitido, para mandárselo al cliente o imprimirlo:
+
+```python
+pdf = client.emissions.pdf(emision_id)  # bytes; formato="ticket" para la impresora de mostrador
+```
+
+Mientras el proveedor no lo emitió, responde `ConflictError` con `codigo` `EMISION_NO_EMITIDA`. Si el proveedor no responde, `ServerError` (503); en ese caso hay que reintentar más tarde.
+
+### Errores
+
+```python
+from deepzide_contable import ConflictError, ConnectorError, ValidationError
+
+try:
+    client.documents.create(documento)
+except ValidationError as error:  # 422
+    print(error.codigo, error.errores)  # p. ej. TERCERO_NO_REPLICADO, [{campo, mensaje}]
+except ConflictError as error:  # 409
+    ...
+except ConnectorError as error:  # cualquier otro rechazo, o TransportError sin red
+    ...
+```
+
+| Excepción | Cuándo |
+|---|---|
+| `AuthenticationError` | 401: credencial inválida o revocada |
+| `PermissionDeniedError` | 403 |
+| `NotFoundError` | 404 |
+| `ConflictError` | 409 |
+| `ValidationError` | 422 (incluye `errores`) |
+| `LockedError` | 423: período cerrado |
+| `RateLimitedError` | 429 tras agotar los reintentos (incluye `retry_after`) |
+| `ServerError` | 5xx tras agotar los reintentos |
+| `TransportError` | Sin conexión tras agotar los reintentos |
+
+Todas heredan de `ConnectorError`, que tiene `status`, `codigo`, `errores` y `body`.
+
+### Recibir lo que pasa en el servicio
+
+Hay dos formas, y se pueden combinar.
+
+**1. Consultar eventos.** Es la más simple: no hay que exponer nada a Internet.
+
+```python
+ultima = cargar_ultima_secuencia()  # la guarda el ERP (0 la primera vez)
+for evento in client.events.iterate(ultima):
+    aplicar(evento)  # idempotente por evento["id"]
+    guardar_ultima_secuencia(evento["secuencia"])
+```
+
+**2. Webhooks.** El aviso es inmediato. Hay que exponer una URL HTTPS pública.
+
+```python
+suscripcion = client.subscriptions.create(
+    "https://erp.example.com/conector/webhooks", ["documento.registrado", "tercero.creado"]
+)
+guardar_secreto(suscripcion["secreto"])  # se muestra una sola vez
+```
+
+En la vista que recibe el webhook:
+
+```python
+from deepzide_contable import WebhookVerificationError, verify_webhook
+
+
+def webhook(request):
+    try:
+        evento = verify_webhook(secreto, request.headers, request.body)  # cuerpo crudo, sin parsear
+    except WebhookVerificationError:
+        return HttpResponse(status=400)
+    if ya_procesado(evento["id"]):
+        return HttpResponse(status=200)
+    aplicar(evento)  # o encolarlo y responder enseguida: el servicio espera 10 s
+    return HttpResponse(status=200)
+```
+
+Reglas para el receptor:
+
+- Responder **409** si falta una dependencia (por ejemplo, un tercero que todavía no conoce): el servicio reintenta.
+- Ignorar los eventos cuyo `origen.sistema` sea el propio sistema, porque son su propio eco.
+- Usar los dos secretos mientras se rota (`verify_webhook([actual, anterior], ...)`).
+
+## Pruebas del sistema conectado
+
+`transport=` reemplaza el HTTP por una función propia, sin red. `deepzide_contable.webhooks.sign` firma un webhook de prueba igual que el servicio.
+
+```python
+from deepzide_contable import ConnectorClient, HttpResponse
+
+
+def falso(method, url, *, headers, body, timeout):
+    if url.endswith("/oauth/token"):
+        return HttpResponse(200, {}, b'{"access_token": "t", "expires_in": 900}')
+    return HttpResponse(202, {}, b'{"id": "...", "estado_contable": "en_aprobacion"}')
+
+
+client = ConnectorClient("https://x/api/connector", "dzc_x", "dzs_x", legal_entity_id="...", transport=falso)
+```
+
+## Desarrollo
+
+```bash
+uv sync
+uv run pytest           # pruebas, incluida la de compatibilidad con el contrato
+uv run ruff check .
+uv run mypy src tests
+```
+
+- `contract/` tiene una copia del contrato del servicio. Si el contrato cambia, `tests/test_contract.py` falla hasta que el SDK lo siga.
+- Cómo se publica una versión: [`RELEASING.md`](https://github.com/deepzide/deepzide-contable-python/blob/main/RELEASING.md). Los cambios de cada versión: [`CHANGELOG.md`](https://github.com/deepzide/deepzide-contable-python/blob/main/CHANGELOG.md).
+
+## Licencia y autoría
+
+Apache-2.0 (ver [`LICENSE`](https://github.com/deepzide/deepzide-contable-python/blob/main/LICENSE) y [`NOTICE`](https://github.com/deepzide/deepzide-contable-python/blob/main/NOTICE)).
+
+- **Autor principal:** Roger Díaz Viamonte ([@rogerdv0008](https://github.com/rogerdv0008)).
+- **Mantenido por:** [DeepZide](https://github.com/deepzide).

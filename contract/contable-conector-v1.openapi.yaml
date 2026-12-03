@@ -1,0 +1,2862 @@
+openapi: 3.1.0
+info:
+  title: DeepZide Contable, Conector SDK
+  version: 1.0.0-rc.1
+  summary: Contrato entre el módulo contable DeepZide y cualquier ERP.
+  description: 'Contrato único entre el Servicio de Contabilidad DeepZide y cualquier ERP (Uruframe, Viventi, ERPs
+    externos).
+
+    Es la fuente de los clientes generados del Conector SDK (Python y TypeScript), del servidor de pruebas y de
+    las pruebas de contrato.
+
+
+    Reglas generales:
+
+    - Autenticación OAuth2 client credentials contra el propio servicio (POST /oauth/token): un cliente por sistema
+    conectado, que crea un administrador de la organización. La organización (el tenant) sale del token; cada operación
+    declara el scope que exige.
+
+    - Las operaciones sobre una razón social llevan el encabezado DZ-Razon-Social: el id de la razón social, que
+    en el servicio es una unidad de primer nivel de la organización con su perfil fiscal. Debe pertenecer a la organización
+    del token; los locales son unidades hijas de su razón social.
+
+    - Montos y tasas como texto decimal ("1234.50"), nunca número flotante. Monedas ISO 4217, países ISO 3166.
+
+    - Todo POST lleva Idempotency-Key (retenida 30 días). La misma clave con el mismo cuerpo devuelve la respuesta
+    original; con otro cuerpo, 409.
+
+    - Documentos y réplicas llevan version_externa: una versión menor o igual a la ya aplicada no se aplica, así
+    una actualización vieja nunca pisa una nueva.
+
+    - Lo registrado no se edita: una corrección de importes de un comprobante fiscal se informa como nota de crédito
+    o débito; /correcciones solo reclasifica.
+
+    - Webhooks del contable al ERP firmados con Standard Webhooks (encabezados webhook-id, webhook-timestamp y webhook-signature).
+    El ERP ingresa información solo por los endpoints REST, con su token.
+
+    - Todo evento lleva su origen: el ERP no debe reenviar como nuevo lo que recibió del contable.
+
+    - Errores en application/problem+json (RFC 9457), con un codigo estable.
+
+    - Paginación por cursor.
+
+    - Cambios dentro de v1 solo agregan campos opcionales; un consumidor ignora los campos que no conoce.
+
+    - x-fase indica en qué fase del servicio queda disponible cada operación.'
+servers:
+- url: https://api.deepzide.com/contable/api/connector
+  description: Producción (supuesto). El conector vive en su propio prefijo, aparte de /api/v1 de la interfaz web.
+- url: https://sandbox.deepzide.com/contable/api/connector
+  description: Sandbox para desarrollo en paralelo (supuesto)
+security:
+- sso: []
+tags:
+- name: Documentos
+  description: Comprobantes de cualquier fuente. Entran capturados y avanzan por el ciclo de vida.
+- name: Tesoreria
+  description: Cobros, pagos y su aplicación a partidas abiertas.
+- name: Compras
+  description: Órdenes de compra y remitos replicados desde el ERP para la conciliación de tres vías.
+- name: Maestros
+  description: Terceros, plan de cuentas, centros de costo y mapeos.
+- name: Implementa el ERP
+  description: Endpoints que cada ERP expone para que el contable lea su estado. Viven en el servidor del ERP.
+- name: Facturacion
+  description: Emisión de comprobantes fiscales electrónicos (CFE) por el proveedor de facturación de la razón social.
+    El proveedor nunca se nombra en el contrato.
+- name: Eventos
+  description: Reenvío de eventos del contable y suscripciones a webhooks.
+paths:
+  /v1/documentos:
+    post:
+      tags:
+      - Documentos
+      operationId: crearDocumento
+      summary: Ingresar un comprobante (venta, compra, nota, ticket, remito valorizado)
+      description: 'El documento entra capturado y pasa por el control de duplicados. Si ya existe por otra fuente
+        se devuelve 200 con el documento existente y una propuesta de fusión queda en la bandeja.
+
+        Si el mismo origen (sistema + id_externo) envía una version_externa mayor y el documento todavía no está
+        registrado, la nueva versión reemplaza a la capturada. Si ya está registrado, se responde 409 con codigo
+        DOCUMENTO_REGISTRADO: hay que usar /correcciones o una nota de crédito o débito.'
+      parameters:
+      - $ref: '#/components/parameters/RazonSocial'
+      - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DocumentoEntrada'
+      responses:
+        '202':
+          description: Aceptado, en proceso
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Documento'
+        '200':
+          description: Ya existía (misma clave de unicidad o mismo id externo)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Documento'
+        '409':
+          $ref: '#/components/responses/Conflicto'
+        '422':
+          $ref: '#/components/responses/Invalido'
+        '401':
+          $ref: '#/components/responses/NoAutenticado'
+        '403':
+          $ref: '#/components/responses/SinPermiso'
+        '429':
+          $ref: '#/components/responses/DemasiadasPeticiones'
+      x-fase: 1
+      security:
+      - sso:
+        - contable.documentos.escribir
+    get:
+      tags:
+      - Documentos
+      operationId: listarDocumentos
+      summary: Listar documentos
+      parameters:
+      - $ref: '#/components/parameters/RazonSocial'
+      - name: estado_contable
+        in: query
+        schema:
+          $ref: '#/components/schemas/EstadoContable'
+      - name: tipo
+        in: query
+        schema:
+          $ref: '#/components/schemas/TipoDocumento'
+      - name: modificado_desde
+        in: query
+        schema:
+          type: string
+          format: date-time
+      - $ref: '#/components/parameters/Cursor'
+      - $ref: '#/components/parameters/Limite'
+      responses:
+        '200':
+          description: Página de documentos
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  datos:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Documento'
+                  siguiente:
+                    type:
+                    - string
+                    - 'null'
+        '401':
+          $ref: '#/components/responses/NoAutenticado'
+        '403':
+          $ref: '#/components/responses/SinPermiso'
+        '429':
+          $ref: '#/components/responses/DemasiadasPeticiones'
+      x-fase: 1
+      security:
+      - sso:
+        - contable.documentos.leer
+  /v1/documentos/{documento_id}:
+    get:
+      tags:
+      - Documentos
+      operationId: obtenerDocumento
+      parameters:
+      - $ref: '#/components/parameters/RazonSocial'
+      - $ref: '#/components/parameters/DocumentoId'
+      responses:
+        '200':
+          description: Documento con estado, orígenes y asientos
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Documento'
+        '404':
+          $ref: '#/components/responses/NoEncontrado'
+        '401':
+          $ref: '#/components/responses/NoAutenticado'
+        '403':
+          $ref: '#/components/responses/SinPermiso'
+        '429':
+          $ref: '#/components/responses/DemasiadasPeticiones'
+      x-fase: 1
+      security:
+      - sso:
+        - contable.documentos.leer
+  /v1/documentos/externo/{sistema}/{id_externo}:
+    get:
+      tags:
+      - Documentos
+      operationId: obtenerDocumentoPorIdExterno
+      summary: Buscar por el id que el ERP le dio al documento
+      parameters:
+      - $ref: '#/components/parameters/RazonSocial'
+      - name: sistema
+        in: path
+        required: true
+        schema:
+          type: string
+          example: uruframe
+      - name: id_externo
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          description: Documento
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Documento'
+        '404':
+          $ref: '#/components/responses/NoEncontrado'
+        '401':
+          $ref: '#/components/responses/NoAutenticado'
+        '403':
+          $ref: '#/components/responses/SinPermiso'
+        '429':
+          $ref: '#/components/responses/DemasiadasPeticiones'
+      x-fase: 1
+      security:
+      - sso:
+        - contable.documentos.leer
+  /v1/documentos/{documento_id}/correcciones:
+    post:
+      tags:
+      - Documentos
+      operationId: corregirDocumento
+      summary: Informar una reclasificación hecha en el ERP
+      description: 'Lo registrado no se edita: la reclasificación genera un asiento de ajuste. Solo cambia la imputación
+        (centro de costo, local o cuenta sugerida por línea). Un cambio de importes o impuestos de un comprobante
+        fiscal se responde 422 con codigo REQUIERE_NOTA: se informa como nota de crédito o débito.'
+      parameters:
+      - $ref: '#/components/parameters/RazonSocial'
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/DocumentoId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - motivo
+              - version_externa
+              - lineas
+              additionalProperties: false
+              properties:
+                motivo:
+                  type: string
+                  example: Cambio de local
+                version_externa:
+                  type: integer
+                  minimum: 1
+                  description: Versión del objeto en el sistema de origen. Una versión menor o igual a la aplicada
+                    no se aplica.
+                lineas:
+                  type: array
+                  minItems: 1
+                  items:
+                    type: object
+                    required:
+                    - numero
+                    additionalProperties: false
+                    properties:
+                      numero:
+                        type: integer
+                      centro_costo_id:
+                        type:
+                        - string
+                        - 'null'
+                        format: uuid
+                      unidad_externa:
+                        type: string
+                      cuenta_sugerida:
+                        type: string
+      responses:
+        '202':
+          description: Corrección aceptada
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Documento'
+        '423':
+          $ref: '#/components/responses/PeriodoCerrado'
+        '422':
+          $ref: '#/components/responses/Invalido'
+        '401':
+          $ref: '#/components/responses/NoAutenticado'
+        '403':
+          $ref: '#/components/responses/SinPermiso'
+        '429':
+          $ref: '#/components/responses/DemasiadasPeticiones'
+      x-fase: 1
+      security:
+      - sso:
+        - contable.documentos.escribir
+  /v1/documentos/{documento_id}/acuse:
+    post:
+      tags:
+      - Documentos
+      operationId: acusarDistribucion
+      summary: El ERP confirma que aplicó el documento
+      description: 'Opcional si el ERP ya devolvió 2xx con referencia_externa al recibir el webhook.
+
+        Pasa el documento a distribuido para ese destino.
+
+        '
+      parameters:
+      - $ref: '#/components/parameters/RazonSocial'
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/DocumentoId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Acuse'
+      responses:
+        '200':
+          description: Acuse registrado
+        '401':
+          $ref: '#/components/responses/NoAutenticado'
+        '403':
+          $ref: '#/components/responses/SinPermiso'
+        '429':
+          $ref: '#/components/responses/DemasiadasPeticiones'
+      x-fase: 1
+      security:
+      - sso:
+        - contable.documentos.escribir
+  /v1/documentos/{documento_id}/adjuntos:
+    post:
+      tags:
+      - Documentos
+      operationId: adjuntarOriginal
+      summary: Adjuntar el original (PDF, XML del CFE, imagen)
+      parameters:
+      - $ref: '#/components/parameters/RazonSocial'
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/DocumentoId'
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required:
+              - archivo
+              properties:
+                archivo:
+                  type: string
+                  format: binary
+                rol:
+                  type: string
+                  enum:
+                  - original
+                  - xml_fiscal
+                  - respaldo
+      responses:
+        '201':
+          description: Adjunto guardado con su hash
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Adjunto'
+        '401':
+          $ref: '#/components/responses/NoAutenticado'
+        '403':
+          $ref: '#/components/responses/SinPermiso'
+        '429':
+          $ref: '#/components/responses/DemasiadasPeticiones'
+      x-fase: 1
+      security:
+      - sso:
+        - contable.documentos.escribir
+  /v1/cobros:
+    post:
+      tags:
+      - Tesoreria
+      operationId: registrarCobro
+      summary: Registrar un cobro hecho en el ERP (caja, transferencia, tarjeta)
+      description: 'Regla del primero que registra: si el contable ya tiene un cobro equivalente, no se duplica,
+
+        se concilia contra el existente y la respuesta trae resultado=conciliado.
+
+        '
+      parameters:
+      - $ref: '#/components/parameters/RazonSocial'
+      - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MovimientoTesoreriaEntrada'
+      responses:
+        '201':
+          description: Recibo creado
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ResultadoTesoreria'
+        '200':
+          description: Ya existía, conciliado
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ResultadoTesoreria'
+        '401':
+          $ref: '#/components/responses/NoAutenticado'
+        '403':
+          $ref: '#/components/responses/SinPermiso'
+        '429':
+          $ref: '#/components/responses/DemasiadasPeticiones'
+      x-fase: 3
+      security:
+      - sso:
+        - contable.tesoreria.escribir
+  /v1/pagos:
+    post:
+      tags:
+      - Tesoreria
+      operationId: registrarPago
+      summary: Registrar un pago a proveedor hecho en el ERP
+      description: Misma regla que cobros. El contable calcula retenciones y emite el e-Resguardo si corresponde.
+      parameters:
+      - $ref: '#/components/parameters/RazonSocial'
+      - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MovimientoTesoreriaEntrada'
+      responses:
+        '201':
+          description: Orden de pago registrada
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ResultadoTesoreria'
+        '200':
+          description: Ya existía, conciliado
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ResultadoTesoreria'
+        '401':
+          $ref: '#/components/responses/NoAutenticado'
+        '403':
+          $ref: '#/components/responses/SinPermiso'
+        '429':
+          $ref: '#/components/responses/DemasiadasPeticiones'
+      x-fase: 3
+      security:
+      - sso:
+        - contable.tesoreria.escribir
+  /v1/partidas-abiertas:
+    get:
+      tags:
+      - Tesoreria
+      operationId: listarPartidasAbiertas
+      summary: Saldos pendientes de cobro y pago según el contable
+      parameters:
+      - $ref: '#/components/parameters/RazonSocial'
+      - name: lado
+        in: query
+        schema:
+          type: string
+          enum:
+          - cobrar
+          - pagar
+      - name: tercero_id_externo
+        in: query
+        schema:
+          type: string
+        description: Id del tercero en el sistema que llama
+      - name: id_fiscal
+        in: query
+        schema:
+          type: string
+      - $ref: '#/components/parameters/Cursor'
+      - $ref: '#/components/parameters/Limite'
+      responses:
+        '200':
+          description: Página de partidas
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  datos:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/PartidaAbierta'
+                  siguiente:
+                    type:
+                    - string
+                    - 'null'
+        '401':
+          $ref: '#/components/responses/NoAutenticado'
+        '403':
+          $ref: '#/components/responses/SinPermiso'
+        '429':
+          $ref: '#/components/responses/DemasiadasPeticiones'
+      x-fase: 3
+      security:
+      - sso:
+        - contable.tesoreria.leer
+  /v1/ordenes-compra/{sistema}/{id_externo}:
+    put:
+      tags:
+      - Compras
+      operationId: replicarOrdenCompra
+      summary: Crear o actualizar la réplica de una orden de compra del ERP
+      parameters:
+      - $ref: '#/components/parameters/RazonSocial'
+      - name: sistema
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: id_externo
+        in: path
+        required: true
+        schema:
+          type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/OrdenCompra'
+      responses:
+        '200':
+          description: Actualizada, o ignorada si version_externa no es mayor que la aplicada
+        '201':
+          description: Creada
+        '401':
+          $ref: '#/components/responses/NoAutenticado'
+        '403':
+          $ref: '#/components/responses/SinPermiso'
+        '429':
+          $ref: '#/components/responses/DemasiadasPeticiones'
+      x-fase: 3
+      security:
+      - sso:
+        - contable.maestros.escribir
+  /v1/remitos/{sistema}/{id_externo}:
+    put:
+      tags:
+      - Compras
+      operationId: replicarRemito
+      summary: Crear o actualizar la réplica de un remito de recepción
+      parameters:
+      - $ref: '#/components/parameters/RazonSocial'
+      - name: sistema
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: id_externo
+        in: path
+        required: true
+        schema:
+          type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Remito'
+      responses:
+        '200':
+          description: Actualizada, o ignorada si version_externa no es mayor que la aplicada
+        '201':
+          description: Creado
+        '401':
+          $ref: '#/components/responses/NoAutenticado'
+        '403':
+          $ref: '#/components/responses/SinPermiso'
+        '429':
+          $ref: '#/components/responses/DemasiadasPeticiones'
+      x-fase: 3
+      security:
+      - sso:
+        - contable.maestros.escribir
+  /v1/terceros/{sistema}/{id_externo}:
+    put:
+      tags:
+      - Maestros
+      operationId: replicarTercero
+      summary: Crear o actualizar un cliente o proveedor del ERP
+      parameters:
+      - $ref: '#/components/parameters/RazonSocial'
+      - name: sistema
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: id_externo
+        in: path
+        required: true
+        schema:
+          type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Tercero'
+      responses:
+        '200':
+          description: Actualizada, o ignorada si version_externa no es mayor que la aplicada
+        '201':
+          description: Creado
+        '401':
+          $ref: '#/components/responses/NoAutenticado'
+        '403':
+          $ref: '#/components/responses/SinPermiso'
+        '429':
+          $ref: '#/components/responses/DemasiadasPeticiones'
+      x-fase: 1
+      security:
+      - sso:
+        - contable.maestros.escribir
+  /v1/terceros:
+    get:
+      tags:
+      - Maestros
+      operationId: listarTerceros
+      parameters:
+      - $ref: '#/components/parameters/RazonSocial'
+      - name: id_fiscal
+        in: query
+        schema:
+          type: string
+      - $ref: '#/components/parameters/Cursor'
+      - $ref: '#/components/parameters/Limite'
+      responses:
+        '200':
+          description: Página de terceros
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  datos:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Tercero'
+                  siguiente:
+                    type:
+                    - string
+                    - 'null'
+        '401':
+          $ref: '#/components/responses/NoAutenticado'
+        '403':
+          $ref: '#/components/responses/SinPermiso'
+        '429':
+          $ref: '#/components/responses/DemasiadasPeticiones'
+      x-fase: 1
+      security:
+      - sso:
+        - contable.maestros.leer
+  /v1/plan-cuentas:
+    get:
+      tags:
+      - Maestros
+      operationId: obtenerPlanCuentas
+      parameters:
+      - $ref: '#/components/parameters/RazonSocial'
+      responses:
+        '200':
+          description: Cuentas imputables y agrupadoras
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Cuenta'
+        '401':
+          $ref: '#/components/responses/NoAutenticado'
+        '403':
+          $ref: '#/components/responses/SinPermiso'
+        '429':
+          $ref: '#/components/responses/DemasiadasPeticiones'
+      x-fase: 1
+      security:
+      - sso:
+        - contable.maestros.leer
+  /v1/centros-costo:
+    get:
+      tags:
+      - Maestros
+      operationId: listarCentrosCosto
+      parameters:
+      - $ref: '#/components/parameters/RazonSocial'
+      responses:
+        '200':
+          description: Centros de costo
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/CentroCosto'
+        '401':
+          $ref: '#/components/responses/NoAutenticado'
+        '403':
+          $ref: '#/components/responses/SinPermiso'
+        '429':
+          $ref: '#/components/responses/DemasiadasPeticiones'
+      x-fase: 1
+      security:
+      - sso:
+        - contable.maestros.leer
+  /v1/mapeos/unidades:
+    put:
+      tags:
+      - Maestros
+      operationId: mapearUnidades
+      summary: Asignar cada local o sucursal del ERP a una razón social o centro de costo
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: array
+              items:
+                type: object
+                required:
+                - sistema
+                - unidad_externa
+                - razon_social_id
+                properties:
+                  sistema:
+                    type: string
+                  unidad_externa:
+                    type: string
+                    example: local-pocitos
+                  razon_social_id:
+                    type: string
+                    format: uuid
+                  centro_costo_id:
+                    type:
+                    - string
+                    - 'null'
+                    format: uuid
+      responses:
+        '200':
+          description: Mapeo guardado
+        '401':
+          $ref: '#/components/responses/NoAutenticado'
+        '403':
+          $ref: '#/components/responses/SinPermiso'
+        '429':
+          $ref: '#/components/responses/DemasiadasPeticiones'
+      description: 'Operación a nivel de tenant: cada ítem indica su razón social, que debe pertenecer al tenant
+        del token.'
+      x-fase: 1
+      security:
+      - sso:
+        - contable.maestros.escribir
+  /v1/emisiones:
+    post:
+      tags:
+      - Facturacion
+      operationId: emitirComprobante
+      summary: Emitir un CFE por el proveedor de facturación electrónica de la razón social
+      description: 'Se acepta enseguida (202) y se emite en segundo plano, de a uno por segundo por cuenta del proveedor,
+        con la cuenta vigente en fecha_emision (la del local de unidad_externa primero). El mismo origen (sistema +
+        id_externo) devuelve 200 con la primera emisión: un CFE nunca se emite dos veces.
+
+        El estado sigue: solicitada, enviada (el proveedor lo emitió; la autoridad tributaria todavía no decidió), y
+        aceptada o rechazada; fallida si el proveedor no lo pudo emitir. Una emisión aceptada entra sola a la bandeja
+        contable como venta (documento_id). Los eventos cfe.emitido, cfe.aceptado, cfe.rechazado y cfe.fallido
+        avisan cada cambio.'
+      parameters:
+      - $ref: '#/components/parameters/RazonSocial'
+      - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/EmisionEntrada'
+      responses:
+        '202':
+          description: Aceptada, se emite en segundo plano
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Emision'
+        '200':
+          description: Ya existía (mismo origen)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Emision'
+        '409':
+          $ref: '#/components/responses/Conflicto'
+        '422':
+          $ref: '#/components/responses/Invalido'
+        '401':
+          $ref: '#/components/responses/NoAutenticado'
+        '403':
+          $ref: '#/components/responses/SinPermiso'
+        '429':
+          $ref: '#/components/responses/DemasiadasPeticiones'
+      x-fase: 2
+      security:
+      - sso:
+        - contable.emision.escribir
+  /v1/emisiones/{emision_id}:
+    get:
+      tags:
+      - Facturacion
+      operationId: obtenerEmision
+      summary: Una emisión y su estado ante la autoridad tributaria
+      description: Solo la ve el sistema que la pidió.
+      parameters:
+      - $ref: '#/components/parameters/RazonSocial'
+      - name: emision_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        '200':
+          description: La emisión
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Emision'
+        '401':
+          $ref: '#/components/responses/NoAutenticado'
+        '403':
+          $ref: '#/components/responses/SinPermiso'
+        '404':
+          $ref: '#/components/responses/NoEncontrado'
+        '429':
+          $ref: '#/components/responses/DemasiadasPeticiones'
+      x-fase: 2
+      security:
+      - sso:
+        - contable.emision.leer
+  /v1/emisiones/{emision_id}/pdf:
+    get:
+      tags:
+      - Facturacion
+      operationId: obtenerPdfEmision
+      summary: La representación impresa (PDF) de un CFE emitido
+      description: Se pide al proveedor cada vez. Solo la ve el sistema que pidió la emisión.
+      parameters:
+      - $ref: '#/components/parameters/RazonSocial'
+      - name: emision_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: formato
+        in: query
+        required: false
+        schema:
+          type: string
+          enum:
+          - a4
+          - ticket
+          default: a4
+      responses:
+        '200':
+          description: El PDF
+          content:
+            application/pdf:
+              schema:
+                type: string
+                format: binary
+        '401':
+          $ref: '#/components/responses/NoAutenticado'
+        '403':
+          $ref: '#/components/responses/SinPermiso'
+        '404':
+          $ref: '#/components/responses/NoEncontrado'
+        '409':
+          description: EMISION_NO_EMITIDA (el proveedor todavía no lo emitió) o PDF_NO_DISPONIBLE (el proveedor no
+            da PDF)
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problema'
+        '429':
+          $ref: '#/components/responses/DemasiadasPeticiones'
+        '503':
+          description: PROVEEDOR_NO_DISPONIBLE (reintentar más tarde)
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problema'
+      x-fase: 2
+      security:
+      - sso:
+        - contable.emision.leer
+  /v1/eventos:
+    get:
+      tags:
+      - Eventos
+      operationId: reenviarEventos
+      summary: Leer eventos del contable desde un cursor, para recuperar webhooks perdidos
+      parameters:
+      - $ref: '#/components/parameters/RazonSocial'
+      - name: desde_secuencia
+        in: query
+        schema:
+          type: integer
+          format: int64
+        description: La secuencia es creciente por razón social pero puede tener huecos; un hueco no significa un
+          evento perdido.
+      - name: tipo
+        in: query
+        schema:
+          type: string
+      - $ref: '#/components/parameters/Limite'
+      responses:
+        '200':
+          description: Eventos en orden de secuencia, retenidos 90 días
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  datos:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Sobre'
+                  ultima_secuencia:
+                    type: integer
+                    format: int64
+        '401':
+          $ref: '#/components/responses/NoAutenticado'
+        '403':
+          $ref: '#/components/responses/SinPermiso'
+        '429':
+          $ref: '#/components/responses/DemasiadasPeticiones'
+      x-fase: 1
+      security:
+      - sso:
+        - contable.eventos
+  /v1/suscripciones:
+    post:
+      tags:
+      - Eventos
+      operationId: crearSuscripcion
+      summary: Registrar la URL del ERP que recibe webhooks
+      parameters:
+      - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Suscripcion'
+      responses:
+        '201':
+          description: Creada. El secreto se muestra una sola vez.
+          content:
+            application/json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Suscripcion'
+                - type: object
+                  properties:
+                    secreto:
+                      type: string
+                      readOnly: true
+                      description: Secreto de firma con prefijo whsec_. Se muestra una sola vez.
+        '401':
+          $ref: '#/components/responses/NoAutenticado'
+        '403':
+          $ref: '#/components/responses/SinPermiso'
+        '429':
+          $ref: '#/components/responses/DemasiadasPeticiones'
+      description: 'Operación a nivel de tenant: la suscripción indica las razones sociales que cubre.'
+      x-fase: 1
+      security:
+      - sso:
+        - contable.eventos
+    get:
+      tags:
+      - Eventos
+      operationId: listarSuscripciones
+      responses:
+        '200':
+          description: Suscripciones del sistema autenticado
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Suscripcion'
+        '401':
+          $ref: '#/components/responses/NoAutenticado'
+        '403':
+          $ref: '#/components/responses/SinPermiso'
+        '429':
+          $ref: '#/components/responses/DemasiadasPeticiones'
+      x-fase: 1
+      security:
+      - sso:
+        - contable.eventos
+  /v1/suscripciones/{suscripcion_id}/prueba:
+    post:
+      tags:
+      - Eventos
+      operationId: probarSuscripcion
+      summary: Enviar un evento conector.prueba firmado
+      parameters:
+      - name: suscripcion_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '200':
+          description: Resultado del envío con código HTTP recibido
+        '401':
+          $ref: '#/components/responses/NoAutenticado'
+        '403':
+          $ref: '#/components/responses/SinPermiso'
+        '429':
+          $ref: '#/components/responses/DemasiadasPeticiones'
+      x-fase: 1
+      security:
+      - sso:
+        - contable.eventos
+  /v1/suscripciones/{suscripcion_id}/rotar-secreto:
+    post:
+      tags:
+      - Eventos
+      operationId: rotarSecreto
+      summary: Generar un secreto nuevo; el anterior sigue válido 24 horas
+      parameters:
+      - name: suscripcion_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '200':
+          description: Secreto nuevo
+        '401':
+          $ref: '#/components/responses/NoAutenticado'
+        '403':
+          $ref: '#/components/responses/SinPermiso'
+        '429':
+          $ref: '#/components/responses/DemasiadasPeticiones'
+      x-fase: 1
+      security:
+      - sso:
+        - contable.eventos
+  /conector/webhooks:
+    servers:
+    - url: https://erp.ejemplo.com
+      description: Servidor del ERP
+    post:
+      tags:
+      - Implementa el ERP
+      operationId: erpRecibirEvento
+      summary: El ERP recibe los eventos del contable
+      description: 'Debe verificar la firma Standard Webhooks, ser idempotente por webhook-id y responder en menos
+        de 10 segundos.
+
+        2xx confirma la entrega; si trae referencia_externa el documento pasa a distribuido para ese destino.
+
+        409 indica que falta algo que el evento necesita (por ejemplo un tercero todavía no creado): se reintenta.
+
+        Otro 4xx distinto de 408 y 429 marca el envío como fallido sin reintento y abre un ítem en la bandeja.
+
+        5xx, 408, 429 o timeout se reintentan a 1 min, 5 min, 15 min, 1 h, 6 h y 24 h, hasta 72 h.'
+      security: []
+      parameters:
+      - $ref: '#/components/parameters/WebhookId'
+      - $ref: '#/components/parameters/WebhookTimestamp'
+      - $ref: '#/components/parameters/WebhookSignature'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Sobre'
+      responses:
+        '200':
+          description: Aplicado
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Acuse'
+        '202':
+          description: Recibido, el ERP enviará acuse después
+        '409':
+          description: Dependencia faltante; el contable reintenta
+      x-fase: 1
+  /conector/partidas-abiertas:
+    servers:
+    - url: https://erp.ejemplo.com
+    get:
+      tags:
+      - Implementa el ERP
+      operationId: erpPartidasAbiertas
+      summary: Partidas pendientes según el ERP, para conciliar cuentas corrientes
+      parameters:
+      - $ref: '#/components/parameters/RazonSocial'
+      - name: lado
+        in: query
+        schema:
+          type: string
+          enum:
+          - cobrar
+          - pagar
+      - $ref: '#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: Página de partidas
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  datos:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/PartidaAbierta'
+                  siguiente:
+                    type:
+                    - string
+                    - 'null'
+        '401':
+          $ref: '#/components/responses/NoAutenticado'
+        '403':
+          $ref: '#/components/responses/SinPermiso'
+        '429':
+          $ref: '#/components/responses/DemasiadasPeticiones'
+      x-fase: 3
+      security:
+      - sso:
+        - erp.conector.leer
+  /conector/ordenes-compra:
+    servers:
+    - url: https://erp.ejemplo.com
+    get:
+      tags:
+      - Implementa el ERP
+      operationId: erpOrdenesCompraAbiertas
+      summary: Órdenes de compra abiertas o parciales, para resincronizar
+      parameters:
+      - $ref: '#/components/parameters/RazonSocial'
+      - name: estado
+        in: query
+        schema:
+          type: string
+          enum:
+          - abierta
+          - parcial
+      - $ref: '#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: Página de órdenes
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  datos:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/OrdenCompra'
+                  siguiente:
+                    type:
+                    - string
+                    - 'null'
+        '401':
+          $ref: '#/components/responses/NoAutenticado'
+        '403':
+          $ref: '#/components/responses/SinPermiso'
+        '429':
+          $ref: '#/components/responses/DemasiadasPeticiones'
+      x-fase: 3
+      security:
+      - sso:
+        - erp.conector.leer
+  /conector/salud:
+    servers:
+    - url: https://erp.ejemplo.com
+    get:
+      tags:
+      - Implementa el ERP
+      operationId: erpSalud
+      summary: Verificación usada antes de vaciar la cola de reintentos
+      security: []
+      responses:
+        '200':
+          description: Disponible
+      x-fase: 1
+webhooks:
+  documento.registrado:
+    post:
+      summary: Comprobante validado y contabilizado, listo para aplicar en el ERP
+      requestBody:
+        content:
+          application/json:
+            schema:
+              allOf:
+              - $ref: '#/components/schemas/Sobre'
+              - properties:
+                  datos:
+                    $ref: '#/components/schemas/Documento'
+      responses:
+        '200':
+          description: Aplicado
+      parameters:
+      - $ref: '#/components/parameters/WebhookId'
+      - $ref: '#/components/parameters/WebhookTimestamp'
+      - $ref: '#/components/parameters/WebhookSignature'
+  documento.ajustado:
+    post:
+      summary: Reclasificación o corrección registrada como asiento de ajuste
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Sobre'
+      responses:
+        '200':
+          description: Aplicado
+      parameters:
+      - $ref: '#/components/parameters/WebhookId'
+      - $ref: '#/components/parameters/WebhookTimestamp'
+      - $ref: '#/components/parameters/WebhookSignature'
+  documento.observado:
+    post:
+      summary: Un documento que mandó el ERP no pasó la validación o quedó como posible duplicado
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Sobre'
+      responses:
+        '200':
+          description: Recibido
+      parameters:
+      - $ref: '#/components/parameters/WebhookId'
+      - $ref: '#/components/parameters/WebhookTimestamp'
+      - $ref: '#/components/parameters/WebhookSignature'
+  documento.fusionado:
+    post:
+      summary: Una persona aprobó la fusión de dos orígenes en un solo documento
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Sobre'
+      responses:
+        '200':
+          description: Aplicado
+      parameters:
+      - $ref: '#/components/parameters/WebhookId'
+      - $ref: '#/components/parameters/WebhookTimestamp'
+      - $ref: '#/components/parameters/WebhookSignature'
+  tercero.creado:
+    post:
+      summary: Proveedor o cliente nuevo detectado por el contable, para dar de alta en el ERP
+      requestBody:
+        content:
+          application/json:
+            schema:
+              allOf:
+              - $ref: '#/components/schemas/Sobre'
+              - properties:
+                  datos:
+                    $ref: '#/components/schemas/Tercero'
+      responses:
+        '200':
+          description: Creado, devuelve referencia_externa
+      parameters:
+      - $ref: '#/components/parameters/WebhookId'
+      - $ref: '#/components/parameters/WebhookTimestamp'
+      - $ref: '#/components/parameters/WebhookSignature'
+  recibo.registrado:
+    post:
+      summary: Cobro registrado y aplicado a partidas en el contable
+      requestBody:
+        content:
+          application/json:
+            schema:
+              allOf:
+              - $ref: '#/components/schemas/Sobre'
+              - properties:
+                  datos:
+                    $ref: '#/components/schemas/ResultadoTesoreria'
+      responses:
+        '200':
+          description: Aplicado
+      parameters:
+      - $ref: '#/components/parameters/WebhookId'
+      - $ref: '#/components/parameters/WebhookTimestamp'
+      - $ref: '#/components/parameters/WebhookSignature'
+  pago.aplicado:
+    post:
+      summary: Pago a proveedor aplicado, con neto, retención y e-Resguardo
+      requestBody:
+        content:
+          application/json:
+            schema:
+              allOf:
+              - $ref: '#/components/schemas/Sobre'
+              - properties:
+                  datos:
+                    $ref: '#/components/schemas/ResultadoTesoreria'
+      responses:
+        '200':
+          description: Aplicado
+      parameters:
+      - $ref: '#/components/parameters/WebhookId'
+      - $ref: '#/components/parameters/WebhookTimestamp'
+      - $ref: '#/components/parameters/WebhookSignature'
+  movimiento.conciliado:
+    post:
+      summary: Un cobro o pago que nació en el ERP quedó conciliado con banco u otra fuente
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Sobre'
+      responses:
+        '200':
+          description: Recibido
+      parameters:
+      - $ref: '#/components/parameters/WebhookId'
+      - $ref: '#/components/parameters/WebhookTimestamp'
+      - $ref: '#/components/parameters/WebhookSignature'
+  orden_compra.conciliada:
+    post:
+      summary: Resultado de tres vías; la OC queda cerrada, parcial o con diferencia
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Sobre'
+      responses:
+        '200':
+          description: Recibido
+      parameters:
+      - $ref: '#/components/parameters/WebhookId'
+      - $ref: '#/components/parameters/WebhookTimestamp'
+      - $ref: '#/components/parameters/WebhookSignature'
+  periodo.cerrado:
+    post:
+      summary: Período bloqueado; el ERP ya no puede enviar documentos con fecha en ese período
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Sobre'
+      responses:
+        '200':
+          description: Recibido
+      parameters:
+      - $ref: '#/components/parameters/WebhookId'
+      - $ref: '#/components/parameters/WebhookTimestamp'
+      - $ref: '#/components/parameters/WebhookSignature'
+  conciliacion.diferencia:
+    post:
+      summary: Una acreditación esperada no llegó, llegó distinta o tuvo un contracargo
+      description: Para que el ERP lo muestre al encargado del local. Se emite por local y día.
+      requestBody:
+        content:
+          application/json:
+            schema:
+              allOf:
+              - $ref: '#/components/schemas/Sobre'
+              - properties:
+                  datos:
+                    $ref: '#/components/schemas/DiferenciaConciliacion'
+      responses:
+        '200':
+          description: Recibido
+      parameters:
+      - $ref: '#/components/parameters/WebhookId'
+      - $ref: '#/components/parameters/WebhookTimestamp'
+      - $ref: '#/components/parameters/WebhookSignature'
+  conector.prueba:
+    post:
+      summary: Evento de prueba de la suscripción
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Sobre'
+      responses:
+        '200':
+          description: Recibido
+      parameters:
+      - $ref: '#/components/parameters/WebhookId'
+      - $ref: '#/components/parameters/WebhookTimestamp'
+      - $ref: '#/components/parameters/WebhookSignature'
+  documento.rechazado:
+    post:
+      summary: Una persona rechazó un documento que mandó el ERP
+      parameters:
+      - $ref: '#/components/parameters/WebhookId'
+      - $ref: '#/components/parameters/WebhookTimestamp'
+      - $ref: '#/components/parameters/WebhookSignature'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Sobre'
+      responses:
+        '200':
+          description: Recibido
+  periodo.reabierto:
+    post:
+      summary: Un período cerrado se reabrió con permiso; el ERP vuelve a poder enviar documentos de esas fechas
+      parameters:
+      - $ref: '#/components/parameters/WebhookId'
+      - $ref: '#/components/parameters/WebhookTimestamp'
+      - $ref: '#/components/parameters/WebhookSignature'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Sobre'
+      responses:
+        '200':
+          description: Recibido
+  cfe.emitido:
+    post:
+      summary: El proveedor emitió el CFE; la autoridad tributaria todavía no decidió
+      parameters:
+      - $ref: '#/components/parameters/WebhookId'
+      - $ref: '#/components/parameters/WebhookTimestamp'
+      - $ref: '#/components/parameters/WebhookSignature'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              allOf:
+              - $ref: '#/components/schemas/Sobre'
+              - properties:
+                  datos:
+                    $ref: '#/components/schemas/Emision'
+      responses:
+        '200':
+          description: Recibido
+  cfe.aceptado:
+    post:
+      summary: La autoridad tributaria aceptó el CFE; entró a la bandeja contable como venta
+      parameters:
+      - $ref: '#/components/parameters/WebhookId'
+      - $ref: '#/components/parameters/WebhookTimestamp'
+      - $ref: '#/components/parameters/WebhookSignature'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              allOf:
+              - $ref: '#/components/schemas/Sobre'
+              - properties:
+                  datos:
+                    $ref: '#/components/schemas/Emision'
+      responses:
+        '200':
+          description: Recibido
+  cfe.rechazado:
+    post:
+      summary: La autoridad tributaria rechazó el CFE
+      parameters:
+      - $ref: '#/components/parameters/WebhookId'
+      - $ref: '#/components/parameters/WebhookTimestamp'
+      - $ref: '#/components/parameters/WebhookSignature'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              allOf:
+              - $ref: '#/components/schemas/Sobre'
+              - properties:
+                  datos:
+                    $ref: '#/components/schemas/Emision'
+      responses:
+        '200':
+          description: Recibido
+  cfe.fallido:
+    post:
+      summary: El proveedor no pudo emitir el CFE (datos inválidos o un problema de la cuenta); no se emitió nada
+      parameters:
+      - $ref: '#/components/parameters/WebhookId'
+      - $ref: '#/components/parameters/WebhookTimestamp'
+      - $ref: '#/components/parameters/WebhookSignature'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              allOf:
+              - $ref: '#/components/schemas/Sobre'
+              - properties:
+                  datos:
+                    $ref: '#/components/schemas/Emision'
+      responses:
+        '200':
+          description: Recibido
+components:
+  securitySchemes:
+    sso:
+      type: oauth2
+      description: Credencial de servicio del sistema conectado, emitida por el propio servicio. Un cliente por sistema
+        conectado, con alcance a razones sociales. El token dura 15 minutos.
+      flows:
+        clientCredentials:
+          tokenUrl: https://api.deepzide.com/contable/api/connector/oauth/token
+          scopes:
+            contable.documentos.escribir: Ingresar y corregir documentos
+            contable.documentos.leer: Leer documentos y asientos
+            contable.tesoreria.escribir: Registrar cobros y pagos
+            contable.maestros.escribir: Replicar terceros, OC y remitos
+            contable.eventos: Suscripciones y reenvío de eventos
+            contable.tesoreria.leer: Leer partidas abiertas
+            contable.maestros.leer: Leer terceros, plan de cuentas y centros de costo
+            contable.emision.escribir: Emitir comprobantes fiscales electrónicos
+            contable.emision.leer: Leer las emisiones
+            erp.conector.leer: Usado por el contable para leer los endpoints /conector del ERP
+  parameters:
+    RazonSocial:
+      name: DZ-Razon-Social
+      in: header
+      required: true
+      description: 'Id de la razón social: unidad de primer nivel de la organización con perfil fiscal. Debe pertenecer
+        a la organización del token; si no, 404.'
+      schema:
+        type: string
+        format: uuid
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      description: Clave única por operación, retenida 30 días. Recomendado usar el id interno del ERP.
+      schema:
+        type: string
+        maxLength: 128
+    DocumentoId:
+      name: documento_id
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    Cursor:
+      name: cursor
+      in: query
+      schema:
+        type: string
+    Limite:
+      name: limite
+      in: query
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 500
+        default: 100
+    WebhookId:
+      name: webhook-id
+      in: header
+      required: true
+      description: Id único del mensaje; es igual al id del Sobre. Clave de idempotencia del receptor.
+      schema:
+        type: string
+    WebhookTimestamp:
+      name: webhook-timestamp
+      in: header
+      required: true
+      description: Segundos Unix. Se rechaza si |ahora - timestamp| > 300.
+      schema:
+        type: integer
+    WebhookSignature:
+      name: webhook-signature
+      in: header
+      required: true
+      description: Lista separada por espacios de firmas v1,<base64>. v1 = base64(HMAC-SHA256(secreto, webhook-id
+        + "." + webhook-timestamp + "." + cuerpo crudo)). Durante una rotación vienen dos firmas.
+      schema:
+        type: string
+        example: v1,K5oZfzN95Z9UVu1EsfQmfVNQhnkZ2pj9o9NDN/H/pI4=
+  responses:
+    Invalido:
+      description: Falló la validación (RUT, totales, IVA, cuenta inexistente, corrección que requiere nota)
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problema'
+    Conflicto:
+      description: La Idempotency-Key ya se usó con otro cuerpo
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problema'
+    NoEncontrado:
+      description: No existe o no pertenece a la razón social
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problema'
+    PeriodoCerrado:
+      description: La fecha cae en un período bloqueado
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problema'
+    NoAutenticado:
+      description: Token ausente, vencido o inválido
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problema'
+    SinPermiso:
+      description: El token no tiene el scope o la razón social no pertenece al tenant
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problema'
+    DemasiadasPeticiones:
+      description: Límite de peticiones superado
+      headers:
+        Retry-After:
+          description: Segundos a esperar
+          schema:
+            type: integer
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problema'
+  schemas:
+    Monto:
+      type: string
+      pattern: ^-?\d{1,16}(\.\d{1,2})?$
+      example: '1220.00'
+    Cantidad:
+      type: string
+      pattern: ^-?\d{1,12}(\.\d{1,6})?$
+      example: '10.000'
+    Referencia:
+      type: object
+      description: Forma estándar de apuntar a una entidad de otro sistema
+      required:
+      - sistema
+      - id_externo
+      properties:
+        sistema:
+          type: string
+          example: viventi
+        id_externo:
+          type: string
+          example: OC-0587
+    TipoDocumento:
+      type: string
+      enum:
+      - factura
+      - nota_credito
+      - nota_debito
+      - ticket
+      - remito
+      - recibo
+      - resguardo
+      - liquidacion
+      - movimiento_bancario
+      - otro
+    DatosFiscales:
+      type: object
+      description: Identidad fiscal. Define la clave de unicidad cuando existe comprobante electrónico.
+      required:
+      - pais
+      - fecha_emision
+      properties:
+        pais:
+          type: string
+          example: UY
+        tipo_comprobante:
+          type: string
+          example: '111'
+          description: Código del país. En Uruguay tipo CFE.
+        serie:
+          type: string
+          example: A
+        numero:
+          type: string
+          example: '1234'
+        fecha_emision:
+          type: string
+          format: date
+        emisor_id_fiscal:
+          type: string
+          example: '211234560018'
+        receptor_id_fiscal:
+          type: string
+        cae:
+          type: string
+          description: Datos de autorización según el país
+    LineaDocumento:
+      type: object
+      required:
+      - descripcion
+      - cantidad
+      - precio_unitario
+      - importe_neto
+      properties:
+        numero:
+          type: integer
+        articulo:
+          $ref: '#/components/schemas/Referencia'
+        descripcion:
+          type: string
+        cantidad:
+          $ref: '#/components/schemas/Cantidad'
+        unidad:
+          type: string
+          example: kg
+        precio_unitario:
+          $ref: '#/components/schemas/Monto'
+        descuento:
+          $ref: '#/components/schemas/Monto'
+        importe_neto:
+          $ref: '#/components/schemas/Monto'
+        impuesto_codigo:
+          type: string
+          example: IVA_BASICO
+        centro_costo_id:
+          type:
+          - string
+          - 'null'
+          format: uuid
+        unidad_externa:
+          type: string
+          description: Local o sucursal del ERP, se traduce por el mapeo
+        cuenta_sugerida:
+          type: string
+          description: Opcional; la decisión final es del agente y el umbral
+    ImpuestoDocumento:
+      type: object
+      required:
+      - codigo
+      - base
+      - importe
+      properties:
+        codigo:
+          type: string
+          example: IVA_BASICO
+        tasa:
+          type: string
+          example: '22.00'
+        base:
+          $ref: '#/components/schemas/Monto'
+        importe:
+          $ref: '#/components/schemas/Monto'
+    Vencimiento:
+      type: object
+      required:
+      - fecha
+      - importe
+      properties:
+        fecha:
+          type: string
+          format: date
+        importe:
+          $ref: '#/components/schemas/Monto'
+    DocumentoEntrada:
+      type: object
+      required:
+      - tipo
+      - direccion
+      - fiscal
+      - moneda
+      - totales
+      - origen
+      - version_externa
+      properties:
+        tipo:
+          $ref: '#/components/schemas/TipoDocumento'
+        direccion:
+          type: string
+          enum:
+          - venta
+          - compra
+        fiscal:
+          $ref: '#/components/schemas/DatosFiscales'
+        tercero:
+          type: object
+          description: Referencia al tercero del ERP o, si el ERP no lo tiene, su identificación fiscal.
+          properties:
+            sistema:
+              type: string
+            id_externo:
+              type: string
+            id_fiscal:
+              type: string
+            nombre:
+              type: string
+          anyOf:
+          - required:
+            - sistema
+            - id_externo
+          - required:
+            - id_fiscal
+          additionalProperties: false
+        moneda:
+          type: string
+          example: UYU
+        tipo_cambio:
+          type:
+          - string
+          - 'null'
+          description: Si falta, el contable usa el oficial del día
+        totales:
+          type: object
+          required:
+          - neto
+          - impuestos
+          - total
+          properties:
+            neto:
+              $ref: '#/components/schemas/Monto'
+            no_gravado:
+              $ref: '#/components/schemas/Monto'
+            impuestos:
+              $ref: '#/components/schemas/Monto'
+            total:
+              $ref: '#/components/schemas/Monto'
+        lineas:
+          type: array
+          items:
+            $ref: '#/components/schemas/LineaDocumento'
+        impuestos:
+          type: array
+          items:
+            $ref: '#/components/schemas/ImpuestoDocumento'
+        vencimientos:
+          type: array
+          items:
+            $ref: '#/components/schemas/Vencimiento'
+        referencias:
+          type: object
+          properties:
+            orden_compra:
+              $ref: '#/components/schemas/Referencia'
+            remitos:
+              type: array
+              items:
+                $ref: '#/components/schemas/Referencia'
+            orden_venta:
+              $ref: '#/components/schemas/Referencia'
+            documento_asociado:
+              $ref: '#/components/schemas/Referencia'
+              description: Factura que corrige una nota
+        unidad_externa:
+          type: string
+          description: Local del ERP al que pertenece el documento
+        origen:
+          allOf:
+          - $ref: '#/components/schemas/Referencia'
+          - type: object
+            properties:
+              canal:
+                type: string
+                enum:
+                - erp
+                - ecommerce
+                - pos
+                - api
+        lote:
+          type: object
+          description: Para ventas masivas resumidas (e-Tickets del ecommerce o cierre de caja)
+          properties:
+            cantidad_comprobantes:
+              type: integer
+            desde:
+              type: string
+            hasta:
+              type: string
+            medios_pago:
+              type: array
+              description: Venta del lote por medio de pago. Cada renglón crea una acreditación esperada a conciliar
+                contra el banco o la liquidación.
+              items:
+                $ref: '#/components/schemas/MedioPagoLote'
+            propinas:
+              allOf:
+              - $ref: '#/components/schemas/Monto'
+              description: Propinas cobradas en el lote. Van a una cuenta de pasivo hasta que se pagan con el sueldo.
+            descuentos_cortesias:
+              $ref: '#/components/schemas/Monto'
+        liquidacion:
+          $ref: '#/components/schemas/LiquidacionDelivery'
+          description: Solo para tipo liquidacion. Liquidación de una app de delivery, integrada en el ERP de restaurantes.
+        version_externa:
+          type: integer
+          minimum: 1
+          description: Versión del objeto en el sistema de origen. Una versión menor o igual a la aplicada no se
+            aplica.
+    Documento:
+      allOf:
+      - $ref: '#/components/schemas/DocumentoEntrada'
+      - type: object
+        properties:
+          id:
+            type: string
+            format: uuid
+          razon_social_id:
+            type: string
+            format: uuid
+          clave_unicidad:
+            type: string
+          origenes:
+            type: array
+            items:
+              $ref: '#/components/schemas/Referencia'
+            description: Más de uno si hubo fusión
+          adjuntos:
+            type: array
+            items:
+              $ref: '#/components/schemas/Adjunto'
+          asientos:
+            type: array
+            items:
+              $ref: '#/components/schemas/AsientoResumen'
+          distribucion:
+            type: array
+            items:
+              type: object
+              properties:
+                destino:
+                  type: string
+                estado:
+                  $ref: '#/components/schemas/EstadoDistribucion'
+                referencia_externa:
+                  type:
+                  - string
+                  - 'null'
+                intentos:
+                  type: integer
+                ultimo_error:
+                  type:
+                  - string
+                  - 'null'
+          creado:
+            type: string
+            format: date-time
+          modificado:
+            type: string
+            format: date-time
+          estado_contable:
+            $ref: '#/components/schemas/EstadoContable'
+          estado_conciliacion:
+            $ref: '#/components/schemas/EstadoConciliacion'
+          ajustado:
+            type: boolean
+            description: Tiene al menos un asiento de ajuste
+    AsientoResumen:
+      type: object
+      description: Siempre cuadrado. Suma de debe_funcional igual a suma de haber_funcional, exacta.
+      properties:
+        id:
+          type: string
+          format: uuid
+        numero:
+          type: integer
+        fecha:
+          type: string
+          format: date
+        tipo:
+          type: string
+          enum:
+          - normal
+          - ajuste
+          - reverso
+          - apertura
+          - refundicion
+          - cierre
+          - recurrente
+          - amortizacion
+          - revaluacion
+        moneda_funcional:
+          type: string
+          example: UYU
+        ajusta_a:
+          type:
+          - string
+          - 'null'
+          format: uuid
+        lineas:
+          type: array
+          items:
+            type: object
+            properties:
+              cuenta_codigo:
+                type: string
+              centro_costo_id:
+                type:
+                - string
+                - 'null'
+                format: uuid
+              debe_funcional:
+                $ref: '#/components/schemas/Monto'
+              haber_funcional:
+                $ref: '#/components/schemas/Monto'
+              moneda_origen:
+                type: string
+              debe_origen:
+                $ref: '#/components/schemas/Monto'
+              haber_origen:
+                $ref: '#/components/schemas/Monto'
+              tipo_cambio:
+                type: string
+                example: '40.500000'
+              es_redondeo:
+                type: boolean
+    Adjunto:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        rol:
+          type: string
+        sha256:
+          type: string
+        tipo_mime:
+          type: string
+        tamano_bytes:
+          type: integer
+    Acuse:
+      type: object
+      required:
+      - destino
+      properties:
+        destino:
+          type: string
+          example: uruframe
+        referencia_externa:
+          type: string
+          example: FV-000981
+        aplicado_en:
+          type: string
+          format: date-time
+    Aplicacion:
+      type: object
+      required:
+      - importe
+      properties:
+        documento_id:
+          type: string
+          format: uuid
+        documento:
+          $ref: '#/components/schemas/Referencia'
+        importe:
+          $ref: '#/components/schemas/Monto'
+    MovimientoTesoreriaEntrada:
+      type: object
+      required:
+      - fecha
+      - tercero
+      - medio
+      - moneda
+      - importe
+      - origen
+      properties:
+        fecha:
+          type: string
+          format: date
+        tercero:
+          $ref: '#/components/schemas/Referencia'
+        medio:
+          type: string
+          enum:
+          - efectivo
+          - transferencia
+          - cheque
+          - cheque_diferido
+          - tarjeta
+          - pasarela
+          - otro
+        cuenta_tesoreria:
+          type: string
+          description: Caja, banco o cuenta de tarjeta del ERP; se traduce por mapeo
+        moneda:
+          type: string
+        importe:
+          allOf:
+          - $ref: '#/components/schemas/Monto'
+          description: Importe efectivamente cobrado o pagado. Si el ERP ya retuvo, informa las retenciones aplicadas.
+        cheque:
+          type: object
+          properties:
+            banco:
+              type: string
+            numero:
+              type: string
+            fecha_pago:
+              type: string
+              format: date
+        aplicaciones:
+          type: array
+          items:
+            $ref: '#/components/schemas/Aplicacion'
+        unidad_externa:
+          type: string
+        origen:
+          $ref: '#/components/schemas/Referencia'
+        retenciones_aplicadas:
+          type: array
+          description: Solo si el ERP ya practicó la retención; si no viene, el contable la calcula con el paquete
+            fiscal.
+          items:
+            type: object
+            required:
+            - impuesto
+            - importe
+            properties:
+              impuesto:
+                type: string
+                example: IRAE
+              importe:
+                $ref: '#/components/schemas/Monto'
+    ResultadoTesoreria:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        resultado:
+          type: string
+          enum:
+          - creado
+          - conciliado
+          - en_aprobacion
+        importe_bruto:
+          $ref: '#/components/schemas/Monto'
+        retenciones:
+          type: array
+          items:
+            type: object
+            properties:
+              impuesto:
+                type: string
+                example: IRAE
+              importe:
+                $ref: '#/components/schemas/Monto'
+              resguardo:
+                $ref: '#/components/schemas/Referencia'
+        importe_neto:
+          $ref: '#/components/schemas/Monto'
+        aplicaciones:
+          type: array
+          items:
+            $ref: '#/components/schemas/Aplicacion'
+        saldo_a_cuenta:
+          $ref: '#/components/schemas/Monto'
+        origenes:
+          type: array
+          items:
+            $ref: '#/components/schemas/Referencia'
+    PartidaAbierta:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        documento:
+          $ref: '#/components/schemas/Referencia'
+        lado:
+          type: string
+          enum:
+          - cobrar
+          - pagar
+        tercero:
+          $ref: '#/components/schemas/Referencia'
+        moneda:
+          type: string
+        importe_original:
+          $ref: '#/components/schemas/Monto'
+        saldo:
+          $ref: '#/components/schemas/Monto'
+        vencimiento:
+          type: string
+          format: date
+    OrdenCompra:
+      type: object
+      required:
+      - numero
+      - fecha
+      - proveedor
+      - moneda
+      - lineas
+      - estado
+      - version_externa
+      properties:
+        numero:
+          type: string
+          example: OC-0587
+        fecha:
+          type: string
+          format: date
+        proveedor:
+          $ref: '#/components/schemas/Referencia'
+        moneda:
+          type: string
+        estado:
+          type: string
+          enum:
+          - abierta
+          - parcial
+          - cerrada
+          - anulada
+        lineas:
+          type: array
+          items:
+            type: object
+            required:
+            - numero
+            - descripcion
+            - cantidad
+            - precio_unitario
+            properties:
+              numero:
+                type: integer
+              articulo:
+                $ref: '#/components/schemas/Referencia'
+              descripcion:
+                type: string
+              cantidad:
+                $ref: '#/components/schemas/Cantidad'
+              precio_unitario:
+                $ref: '#/components/schemas/Monto'
+              unidad_externa:
+                type: string
+                description: Local de entrega
+        version_externa:
+          type: integer
+          minimum: 1
+          description: Versión del objeto en el sistema de origen. Una versión menor o igual a la aplicada no se
+            aplica.
+    Remito:
+      type: object
+      required:
+      - numero
+      - fecha
+      - proveedor
+      - lineas
+      - version_externa
+      properties:
+        numero:
+          type: string
+        fecha:
+          type: string
+          format: date
+        proveedor:
+          $ref: '#/components/schemas/Referencia'
+        orden_compra:
+          $ref: '#/components/schemas/Referencia'
+        unidad_externa:
+          type: string
+        lineas:
+          type: array
+          items:
+            type: object
+            properties:
+              linea_oc:
+                type: integer
+              articulo:
+                $ref: '#/components/schemas/Referencia'
+              cantidad_recibida:
+                $ref: '#/components/schemas/Cantidad'
+              costo_unitario:
+                $ref: '#/components/schemas/Monto'
+        version_externa:
+          type: integer
+          minimum: 1
+          description: Versión del objeto en el sistema de origen. Una versión menor o igual a la aplicada no se
+            aplica.
+    Tercero:
+      type: object
+      required:
+      - id_fiscal
+      - nombre
+      - roles
+      - version_externa
+      properties:
+        id:
+          type: string
+          format: uuid
+          readOnly: true
+        id_fiscal:
+          type: string
+        tipo_id_fiscal:
+          type: string
+          example: RUT
+        pais:
+          type: string
+        nombre:
+          type: string
+        roles:
+          type: array
+          items:
+            type: string
+            enum:
+            - cliente
+            - proveedor
+        condicion_fiscal:
+          type: string
+        moneda_habitual:
+          type: string
+        email:
+          type: string
+        referencias:
+          type: array
+          items:
+            $ref: '#/components/schemas/Referencia'
+        version_externa:
+          type: integer
+          minimum: 1
+          description: Versión del objeto en el sistema de origen. Una versión menor o igual a la aplicada no se
+            aplica.
+    Cuenta:
+      type: object
+      properties:
+        codigo:
+          type: string
+          example: 5.1.03
+        nombre:
+          type: string
+        tipo:
+          type: string
+          enum:
+          - activo
+          - pasivo
+          - patrimonio
+          - ingreso
+          - gasto
+          - orden
+        imputable:
+          type: boolean
+        exige_centro_costo:
+          type: boolean
+        moneda:
+          type:
+          - string
+          - 'null'
+    CentroCosto:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        codigo:
+          type: string
+        nombre:
+          type: string
+        padre_id:
+          type:
+          - string
+          - 'null'
+          format: uuid
+    Suscripcion:
+      type: object
+      required:
+      - url
+      - eventos
+      properties:
+        id:
+          type: string
+          format: uuid
+          readOnly: true
+        url:
+          type: string
+          format: uri
+        eventos:
+          type: array
+          items:
+            type: string
+          example:
+          - documento.registrado
+          - tercero.creado
+        razones_sociales:
+          type: array
+          items:
+            type: string
+            format: uuid
+        activa:
+          type: boolean
+    Sobre:
+      type: object
+      description: Envoltorio común de todo evento que el contable envía al ERP
+      required:
+      - id
+      - tipo
+      - version
+      - ocurrido
+      - tenant_id
+      - razon_social_id
+      - secuencia
+      - datos
+      - origen
+      properties:
+        id:
+          type: string
+          format: uuid
+          description: Clave de idempotencia del consumidor
+        tipo:
+          type: string
+          example: documento.registrado
+        version:
+          type: integer
+          example: 1
+        ocurrido:
+          type: string
+          format: date-time
+        tenant_id:
+          type: string
+          format: uuid
+        razon_social_id:
+          type: string
+          format: uuid
+        secuencia:
+          type: integer
+          format: int64
+          description: Creciente por razón social; puede tener huecos
+        entidad:
+          type: object
+          properties:
+            tipo:
+              type: string
+              example: documento
+            id:
+              type: string
+            version:
+              type: integer
+              description: Versión de la entidad; descartar si llega una menor a la aplicada
+        correlacion:
+          type: string
+          description: Id del evento o pedido que lo causó
+        datos:
+          type: object
+        origen:
+          type: object
+          description: Sistema y canal donde nació el cambio. Si el origen es el propio ERP, no debe reenviarlo
+            como nuevo.
+          properties:
+            sistema:
+              type: string
+              example: contable
+            canal:
+              type: string
+              enum:
+              - erp
+              - contable
+              - agente
+              - importacion
+              - fuente_web
+    MedioPagoLote:
+      type: object
+      required:
+      - medio
+      - importe
+      properties:
+        medio:
+          type: string
+          enum:
+          - efectivo
+          - tarjeta
+          - pasarela
+          - delivery
+          - transferencia
+          - otro
+        entidad:
+          type: string
+          description: Adquirente, pasarela o app, por ejemplo visa, oca, mercado_pago, pedidosya, rappi
+          example: visa
+        importe:
+          $ref: '#/components/schemas/Monto'
+        comision_pactada:
+          type:
+          - string
+          - 'null'
+          description: Porcentaje como texto decimal
+          por ejemplo "4.50": null
+        fecha_acreditacion_estimada:
+          type: string
+          format: date
+        terminal_lote:
+          type: string
+          description: Terminal y número de lote del POS
+          si aplica: null
+    LiquidacionDelivery:
+      type: object
+      required:
+      - app
+      - desde
+      - hasta
+      - ventas_brutas
+      - comision
+      - neto
+      description: La integración con PedidosYa, Rappi u otras apps vive en el ERP de restaurantes. El contable
+        recibe la liquidación ya resumida.
+      properties:
+        app:
+          type: string
+          example: pedidosya
+        id_liquidacion:
+          type: string
+          description: Id de la liquidación en la app
+        desde:
+          type: string
+          format: date
+        hasta:
+          type: string
+          format: date
+        ventas_brutas:
+          $ref: '#/components/schemas/Monto'
+        comision:
+          $ref: '#/components/schemas/Monto'
+        iva_comision:
+          $ref: '#/components/schemas/Monto'
+        ajustes:
+          $ref: '#/components/schemas/Monto'
+          description: Cancelaciones, reembolsos o promociones a cargo del local; negativo si resta
+        neto:
+          $ref: '#/components/schemas/Monto'
+          description: Lo que la app va a acreditar
+        fecha_acreditacion_estimada:
+          type: string
+          format: date
+        lotes:
+          type: array
+          items:
+            $ref: '#/components/schemas/Referencia'
+          description: Lotes de venta que cubre esta liquidación
+    DiferenciaConciliacion:
+      type: object
+      required:
+      - tipo
+      - unidad_externa
+      - fecha
+      - esperado
+      - recibido
+      properties:
+        tipo:
+          type: string
+          enum:
+          - acreditacion_faltante
+          - comision_distinta
+          - contracargo
+          - diferencia_efectivo
+        unidad_externa:
+          type: string
+          description: Local del ERP
+        fecha:
+          type: string
+          format: date
+        medio:
+          type: string
+        entidad:
+          type: string
+          example: rappi
+        esperado:
+          $ref: '#/components/schemas/Monto'
+        recibido:
+          $ref: '#/components/schemas/Monto'
+        documento:
+          $ref: '#/components/schemas/Referencia'
+          description: Lote o liquidación de origen
+    EstadoEmision:
+      type: string
+      enum:
+      - solicitada
+      - enviada
+      - aceptada
+      - rechazada
+      - fallida
+      description: 'solicitada: aceptada por el contable, esperando su turno. enviada: el proveedor la emitió y la autoridad
+        tributaria todavía no decidió. aceptada o rechazada: la decisión de la autoridad tributaria. fallida: el proveedor
+        no la emitió.'
+    Receptor:
+      type: object
+      required:
+      - tipo_documento
+      - documento
+      - nombre
+      properties:
+        tipo_documento:
+          type: string
+          enum:
+          - RUT
+          - CI
+          - PASAPORTE
+          - DNI
+          - NIFE
+          - OTRO
+        documento:
+          type: string
+          maxLength: 32
+        nombre:
+          type: string
+          maxLength: 70
+        direccion:
+          type: string
+          maxLength: 70
+        ciudad:
+          type: string
+          maxLength: 30
+        departamento:
+          type: string
+          maxLength: 30
+        pais:
+          type: string
+          description: ISO 3166; por defecto UY
+    LineaEmision:
+      type: object
+      description: precio_unitario e impuesto_codigo son obligatorios salvo en un e-Remito (181), que no lleva montos.
+      required:
+      - descripcion
+      - cantidad
+      properties:
+        descripcion:
+          type: string
+          maxLength: 80
+        cantidad:
+          $ref: '#/components/schemas/Cantidad'
+        precio_unitario:
+          $ref: '#/components/schemas/Monto'
+        impuesto_codigo:
+          type: string
+          enum:
+          - IVA_BASICO
+          - IVA_MINIMO
+          - IVA_EXENTO
+        codigo:
+          type: string
+          maxLength: 35
+        unidad:
+          type: string
+          maxLength: 4
+    EmisionEntrada:
+      type: object
+      required:
+      - tipo_comprobante
+      - fecha_emision
+      - lineas
+      - origen
+      additionalProperties: false
+      properties:
+        tipo_comprobante:
+          type: string
+          description: 'Tipo de CFE: 101 e-Ticket, 102 y 103 sus notas, 111 e-Factura, 112 y 113 sus notas, 181 e-Remito.
+            La e-Factura y sus notas exigen receptor con RUT; las notas, referencias. El e-Remito exige tipo_traslado,
+            no lleva montos ni entra a la contabilidad.'
+          example: '111'
+        fecha_emision:
+          type: string
+          format: date
+        moneda:
+          type: string
+          default: UYU
+          example: UYU
+        tipo_traslado:
+          type:
+          - string
+          - 'null'
+          enum:
+          - venta
+          - interno
+          - null
+          description: 'Solo en un e-Remito: venta, o interno (entre locales propios; sin receptor, recibe la
+            misma razón social).'
+        forma_pago:
+          type: string
+          enum:
+          - contado
+          - credito
+          default: contado
+        fecha_vencimiento:
+          type:
+          - string
+          - 'null'
+          format: date
+        tipo_cambio:
+          type:
+          - string
+          - 'null'
+          description: Si falta, el proveedor usa la cotización de cierre anterior a fecha_emision
+        precios_con_iva:
+          type: boolean
+          default: false
+        receptor:
+          oneOf:
+          - $ref: '#/components/schemas/Receptor'
+          - type: 'null'
+          description: Opcional en un e-Ticket
+        lineas:
+          type: array
+          minItems: 1
+          items:
+            $ref: '#/components/schemas/LineaEmision'
+        referencias:
+          type: array
+          description: El comprobante que corrige una nota de crédito o débito
+          items:
+            type: object
+            required:
+            - tipo_comprobante
+            - serie
+            - numero
+            properties:
+              tipo_comprobante:
+                type: string
+              serie:
+                type: string
+              numero:
+                type: string
+        adenda:
+          type: string
+          maxLength: 1000
+        unidad_externa:
+          type: string
+          description: El local del ERP (por su mapeo); si tiene cuenta propia de facturación, se usa esa
+        origen:
+          $ref: '#/components/schemas/Referencia'
+    Emision:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        razon_social_id:
+          type: string
+          format: uuid
+        estado:
+          $ref: '#/components/schemas/EstadoEmision'
+        tipo_comprobante:
+          type: string
+        serie:
+          type:
+          - string
+          - 'null'
+        numero:
+          type:
+          - string
+          - 'null'
+        codigo_seguridad:
+          type:
+          - string
+          - 'null'
+        cae:
+          type:
+          - object
+          - 'null'
+          description: Los datos del CAE con que se emitió, como los informa el proveedor
+        fecha_emision:
+          type: string
+          format: date
+        moneda:
+          type: string
+        totales:
+          type: object
+          properties:
+            neto:
+              $ref: '#/components/schemas/Monto'
+            impuestos:
+              $ref: '#/components/schemas/Monto'
+            total:
+              $ref: '#/components/schemas/Monto'
+        estado_proveedor:
+          type:
+          - string
+          - 'null'
+          description: El estado tal como lo informa el proveedor (por ejemplo «Aceptado DGI»)
+        error:
+          type:
+          - string
+          - 'null'
+        documento_id:
+          type:
+          - string
+          - 'null'
+          format: uuid
+          description: El documento de venta en la bandeja contable, una vez aceptada
+        origen:
+          $ref: '#/components/schemas/Referencia'
+        creado:
+          type: string
+          format: date-time
+        modificado:
+          type: string
+          format: date-time
+    Problema:
+      type: object
+      properties:
+        type:
+          type: string
+          format: uri
+        title:
+          type: string
+        status:
+          type: integer
+        detail:
+          type: string
+        codigo:
+          type: string
+          example: TOTALES_NO_CUADRAN
+        errores:
+          type: array
+          items:
+            type: object
+            properties:
+              campo:
+                type: string
+              mensaje:
+                type: string
+    EstadoContable:
+      type: string
+      enum:
+      - capturado
+      - validado
+      - en_aprobacion
+      - registrado
+      - observado
+      - duplicado
+      - rechazado
+      description: 'Ciclo contable. Un documento registrado no vuelve atrás: recibe ajustes.'
+    EstadoDistribucion:
+      type: string
+      enum:
+      - pendiente
+      - distribuido
+      - fallido
+    EstadoConciliacion:
+      type: string
+      enum:
+      - no_aplica
+      - abierto
+      - parcial
+      - conciliado

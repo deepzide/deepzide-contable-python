@@ -1,0 +1,310 @@
+"""The contract's shapes (``contable-conector-v1``) as ``TypedDict``: plain dicts, typed for editors and mypy.
+
+Keys keep the contract's Spanish names. Amounts may be sent as ``Decimal`` (or text such as
+``"1234.50"``) and dates as ``date``: the client turns them into the contract's text. Responses
+come back as the service sends them (amounts and dates as text). A response may carry fields
+added later within v1: code must ignore the ones it does not know.
+"""
+
+from __future__ import annotations
+
+import datetime as dt
+from decimal import Decimal
+from typing import Any, Literal, NotRequired, TypedDict
+
+#: An amount: ``Decimal`` or decimal text (never a float).
+Monto = Decimal | str
+Fecha = dt.date | str
+
+TipoDocumento = Literal[
+    "factura",
+    "nota_credito",
+    "nota_debito",
+    "ticket",
+    "remito",
+    "recibo",
+    "resguardo",
+    "liquidacion",
+    "movimiento_bancario",
+    "otro",
+]
+Direccion = Literal["venta", "compra"]
+EstadoContable = Literal["capturado", "validado", "en_aprobacion", "registrado", "observado", "duplicado", "rechazado"]
+
+
+class Referencia(TypedDict):
+    """An entity of a connected system: its ``sistema`` and the id it gave the entity."""
+
+    sistema: str
+    id_externo: str
+
+
+class TerceroPorIdFiscal(TypedDict):
+    """A document's counterparty by tax id (it is created when it does not exist yet)."""
+
+    id_fiscal: str
+    nombre: NotRequired[str]
+    pais: NotRequired[str]
+    tipo_id_fiscal: NotRequired[str]
+
+
+class DatosFiscales(TypedDict):
+    pais: str
+    fecha_emision: Fecha
+    tipo_comprobante: NotRequired[str]
+    serie: NotRequired[str]
+    numero: NotRequired[str]
+    emisor_id_fiscal: NotRequired[str]
+    receptor_id_fiscal: NotRequired[str]
+    cae: NotRequired[str]
+
+
+class Totales(TypedDict):
+    neto: Monto
+    impuestos: Monto
+    total: Monto
+    no_gravado: NotRequired[Monto]
+
+
+class LineaDocumento(TypedDict):
+    descripcion: str
+    cantidad: Monto
+    precio_unitario: Monto
+    importe_neto: Monto
+    numero: NotRequired[int]
+    articulo: NotRequired[Referencia]
+    unidad: NotRequired[str]
+    descuento: NotRequired[Monto]
+    impuesto_codigo: NotRequired[str]
+    centro_costo_id: NotRequired[str | None]
+    unidad_externa: NotRequired[str]
+    cuenta_sugerida: NotRequired[str]
+
+
+class ImpuestoDocumento(TypedDict):
+    codigo: str
+    base: Monto
+    importe: Monto
+    tasa: NotRequired[Monto]
+
+
+class Vencimiento(TypedDict):
+    fecha: Fecha
+    importe: Monto
+
+
+class Origen(TypedDict):
+    """Where the document came from: the credential's ``sistema`` and the id it has there."""
+
+    sistema: str
+    id_externo: str
+    canal: NotRequired[Literal["erp", "ecommerce", "pos", "api"]]
+
+
+class DocumentoEntrada(TypedDict):
+    """``POST /v1/documentos``: a voucher of any source."""
+
+    tipo: TipoDocumento
+    direccion: Direccion
+    fiscal: DatosFiscales
+    moneda: str
+    totales: Totales
+    origen: Origen
+    version_externa: int
+    tercero: NotRequired[Referencia | TerceroPorIdFiscal]
+    tipo_cambio: NotRequired[Monto | None]
+    lineas: NotRequired[list[LineaDocumento]]
+    impuestos: NotRequired[list[ImpuestoDocumento]]
+    vencimientos: NotRequired[list[Vencimiento]]
+    referencias: NotRequired[dict[str, Any]]
+    unidad_externa: NotRequired[str]
+    lote: NotRequired[dict[str, Any]]
+    liquidacion: NotRequired[dict[str, Any]]
+
+
+class Documento(TypedDict, total=False):
+    """A document as the service returns it: the input plus its accounting state."""
+
+    id: str
+    razon_social_id: str
+    clave_unicidad: str
+    tipo: TipoDocumento
+    direccion: Direccion
+    fiscal: dict[str, Any]
+    tercero: dict[str, Any] | None
+    moneda: str
+    tipo_cambio: str | None
+    totales: dict[str, str]
+    lineas: list[dict[str, Any]]
+    impuestos: list[dict[str, Any]]
+    vencimientos: list[dict[str, Any]]
+    origen: dict[str, Any]
+    version_externa: int
+    origenes: list[dict[str, Any]]
+    adjuntos: list[dict[str, Any]]
+    asientos: list[dict[str, Any]]
+    distribucion: list[dict[str, Any]]
+    estado_contable: EstadoContable
+    estado_conciliacion: str
+    ajustado: bool
+    creado: str
+    modificado: str
+
+
+class LineaCorreccion(TypedDict):
+    """A reclassification of one line, identified by its ``numero``."""
+
+    numero: int
+    centro_costo_id: NotRequired[str | None]
+    unidad_externa: NotRequired[str]
+    cuenta_sugerida: NotRequired[str]
+
+
+class Correccion(TypedDict):
+    """``POST /v1/documentos/{id}/correcciones``: only reclassifies; amounts go in a credit or debit note."""
+
+    version_externa: int
+    motivo: str
+    lineas: list[LineaCorreccion]
+
+
+class Acuse(TypedDict):
+    destino: str
+    referencia_externa: NotRequired[str]
+    aplicado_en: NotRequired[dt.datetime | str]
+
+
+class Tercero(TypedDict):
+    """``PUT /v1/terceros/{sistema}/{id_externo}``: a client or supplier of the connected system."""
+
+    id_fiscal: str
+    nombre: str
+    roles: list[Literal["cliente", "proveedor"]]
+    version_externa: int
+    tipo_id_fiscal: NotRequired[str]
+    pais: NotRequired[str]
+    condicion_fiscal: NotRequired[str]
+    moneda_habitual: NotRequired[str]
+    email: NotRequired[str]
+
+
+class Cuenta(TypedDict):
+    codigo: str
+    nombre: str
+    tipo: Literal["activo", "pasivo", "patrimonio", "ingreso", "gasto", "orden"]
+    imputable: bool
+    exige_centro_costo: bool
+    moneda: str | None
+
+
+class CentroCosto(TypedDict):
+    id: str
+    codigo: str
+    nombre: str
+    padre_id: NotRequired[str | None]
+
+
+class MapeoUnidad(TypedDict):
+    """A location of the connected system assigned to a legal entity (and optionally a cost center)."""
+
+    sistema: str
+    unidad_externa: str
+    razon_social_id: str
+    centro_costo_id: NotRequired[str | None]
+
+
+class Suscripcion(TypedDict, total=False):
+    id: str
+    url: str
+    eventos: list[str]
+    razones_sociales: list[str]
+    activa: bool
+    #: Only in the answer that creates it: shown once.
+    secreto: str
+
+
+class Sobre(TypedDict):
+    """The envelope of every event, by webhook or ``GET /v1/eventos``."""
+
+    id: str
+    tipo: str
+    version: int
+    ocurrido: str
+    tenant_id: str
+    razon_social_id: str
+    secuencia: int
+    datos: dict[str, Any]
+    origen: dict[str, str]
+    entidad: NotRequired[dict[str, Any]]
+    correlacion: NotRequired[str]
+
+
+class Receptor(TypedDict):
+    """The receiver of an issued CFE (an e-Factura and its notes need a RUT)."""
+
+    tipo_documento: Literal["RUT", "CI", "PASAPORTE", "DNI", "NIFE", "OTRO"]
+    documento: str
+    nombre: str
+    direccion: NotRequired[str]
+    ciudad: NotRequired[str]
+    departamento: NotRequired[str]
+    pais: NotRequired[str]
+
+
+class LineaEmision(TypedDict):
+    """``precio_unitario`` and ``impuesto_codigo`` are required except in an e-Remito (``181``)."""
+
+    descripcion: str
+    cantidad: Monto
+    precio_unitario: NotRequired[Monto]
+    impuesto_codigo: NotRequired[Literal["IVA_BASICO", "IVA_MINIMO", "IVA_EXENTO"]]
+    codigo: NotRequired[str]
+    unidad: NotRequired[str]
+
+
+class ReferenciaComprobante(TypedDict):
+    tipo_comprobante: str
+    serie: str
+    numero: str
+
+
+class EmisionEntrada(TypedDict):
+    """``POST /v1/emisiones``: a CFE to issue through the legal entity's e-invoicing provider."""
+
+    tipo_comprobante: str
+    fecha_emision: Fecha
+    lineas: list[LineaEmision]
+    origen: Referencia
+    moneda: NotRequired[str]
+    #: Only in an e-Remito (``181``): ``venta``, or ``interno`` between the company's own places.
+    tipo_traslado: NotRequired[Literal["venta", "interno"] | None]
+    forma_pago: NotRequired[Literal["contado", "credito"]]
+    fecha_vencimiento: NotRequired[Fecha | None]
+    tipo_cambio: NotRequired[Monto | None]
+    precios_con_iva: NotRequired[bool]
+    receptor: NotRequired[Receptor | None]
+    referencias: NotRequired[list[ReferenciaComprobante]]
+    adenda: NotRequired[str]
+    unidad_externa: NotRequired[str]
+
+
+class Emision(TypedDict, total=False):
+    """An emission and its status: ``solicitada``, ``enviada``, ``aceptada``, ``rechazada`` or ``fallida``."""
+
+    id: str
+    razon_social_id: str
+    estado: Literal["solicitada", "enviada", "aceptada", "rechazada", "fallida"]
+    tipo_comprobante: str
+    serie: str | None
+    numero: str | None
+    codigo_seguridad: str | None
+    cae: dict[str, Any] | None
+    fecha_emision: str
+    moneda: str
+    totales: dict[str, str]
+    estado_proveedor: str | None
+    error: str | None
+    documento_id: str | None
+    origen: dict[str, str]
+    creado: str
+    modificado: str

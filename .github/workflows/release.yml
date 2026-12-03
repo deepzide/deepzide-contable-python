@@ -1,0 +1,53 @@
+# Publishes to PyPI when a version tag is pushed (v1.0.0, v1.1.0rc1…), with PyPI's Trusted Publishing:
+# no token is stored anywhere. PyPI must list this repository, this workflow and the `pypi` environment as a
+# trusted publisher of the project (see RELEASING.md).
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: check and build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.12"
+      - name: The tag is the package version
+        run: |
+          tag="${GITHUB_REF_NAME#v}"
+          project=$(uv version --short)
+          code=$(sed -n 's/^__version__ = "\(.*\)"/\1/p' src/deepzide_contable/__init__.py)
+          echo "tag=$tag pyproject=$project __version__=$code"
+          test "$tag" = "$project" && test "$tag" = "$code"
+      - run: uv sync --locked
+      - run: uv run ruff check .
+      - run: uv run mypy src tests
+      - run: uv run pytest
+      - run: uv build
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist
+          path: dist/
+
+  publish:
+    name: publish to PyPI
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: pypi
+      url: https://pypi.org/project/deepzide-contable/
+    permissions:
+      id-token: write  # Trusted Publishing
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: dist
+          path: dist/
+      - uses: pypa/gh-action-pypi-publish@release/v1

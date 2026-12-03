@@ -1,0 +1,10 @@
+deepzide-contable
+Cliente de Python del conector del Servicio de Contabilidad DeepZide.
+
+Copyright 2026 Roger Díaz Viamonte y DeepZide
+
+Autor principal: Roger Díaz Viamonte (https://github.com/rogerdv0008)
+Mantenido por: DeepZide (https://github.com/deepzide)
+
+Este producto se distribuye bajo la Licencia Apache, versión 2.0 (ver LICENSE).
+Quien redistribuya este software o una obra derivada debe conservar este aviso.
