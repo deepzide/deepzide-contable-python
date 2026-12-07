@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: DeepZide Contable, Conector SDK
-  version: 1.0.0-rc.1
+  version: 1.1.0-rc.1
   summary: Contrato entre el módulo contable DeepZide y cualquier ERP.
   description: 'Contrato único entre el Servicio de Contabilidad DeepZide y cualquier ERP (Uruframe, Viventi, ERPs
     externos).
@@ -42,7 +42,10 @@ info:
 
     - Cambios dentro de v1 solo agregan campos opcionales; un consumidor ignora los campos que no conoce.
 
-    - x-fase indica en qué fase del servicio queda disponible cada operación.'
+    - x-fase indica en qué fase del servicio queda disponible cada operación.
+
+    - El ERP manda al contable los hechos que no tienen un endpoint propio (inventario, cajas, socios, sueldos,
+    importaciones) por POST /v1/eventos-erp, con su token. Lo que tiene endpoint va solo por su endpoint.'
 servers:
 - url: https://api.deepzide.com/contable/api/connector
   description: Producción (supuesto). El conector vive en su propio prefijo, aparte de /api/v1 de la interfaz web.
@@ -57,6 +60,8 @@ tags:
   description: Cobros, pagos y su aplicación a partidas abiertas.
 - name: Compras
   description: Órdenes de compra y remitos replicados desde el ERP para la conciliación de tres vías.
+- name: Lectura
+  description: Números del contable que el ERP muestra en sus propias pantallas.
 - name: Maestros
   description: Terceros, plan de cuentas, centros de costo y mapeos.
 - name: Implementa el ERP
@@ -956,6 +961,217 @@ paths:
       security:
       - sso:
         - contable.eventos
+  /v1/eventos-erp:
+    post:
+      tags:
+      - Eventos
+      operationId: recibirEventoErp
+      summary: Informar al contable un hecho del ERP que no tiene endpoint propio
+      description: 'Para inventario, cajas, socios, sueldos, importaciones y unidades. Lo que tiene endpoint
+        (documentos, cobros, pagos, terceros, órdenes de compra, remitos) va solo por su endpoint: un solo camino
+        por dato evita que entre dos veces.
+
+        El cuerpo es un EventoEntrada. La Idempotency-Key es su id: el mismo id con el mismo cuerpo responde 200 sin
+        reprocesar, y con otro cuerpo 409. El contable lo guarda en su bandeja de entrada, responde 202 y lo
+        procesa en segundo plano; el resultado llega como evento (documento.registrado, documento.observado).
+
+        Cada tipo exige el scope de su familia:
+
+        - inventario.cerrado y transferencia.recibida: contable.inventario.escribir
+
+        - caja.arqueada y gasto_efectivo.registrado: contable.tesoreria.escribir
+
+        - unidad.creada y unidad.modificada: contable.maestros.escribir
+
+        - retiro_socio.registrado: contable.socios.escribir
+
+        - sueldos.recibos_importados: contable.sueldos.escribir
+
+        - importacion.*: contable.importaciones.escribir
+
+        - comprobante.estado_fiscal: contable.documentos.escribir
+
+        Un tipo que el servicio todavía no procesa responde 422 con codigo TIPO_NO_SOPORTADO: x-fase de cada tipo
+        en TipoEventoEntrada.'
+      parameters:
+      - $ref: '#/components/parameters/RazonSocial'
+      - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/EventoEntrada'
+      responses:
+        '202':
+          description: Recibido; se procesa en segundo plano
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EventoRecibido'
+        '200':
+          description: Ya recibido antes con el mismo id
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EventoRecibido'
+        '409':
+          $ref: '#/components/responses/Conflicto'
+        '422':
+          $ref: '#/components/responses/Invalido'
+        '401':
+          $ref: '#/components/responses/NoAutenticado'
+        '403':
+          $ref: '#/components/responses/SinPermiso'
+        '429':
+          $ref: '#/components/responses/DemasiadasPeticiones'
+      x-fase: 1
+      security:
+      - sso:
+        - contable.inventario.escribir
+      - sso:
+        - contable.tesoreria.escribir
+      - sso:
+        - contable.maestros.escribir
+      - sso:
+        - contable.socios.escribir
+      - sso:
+        - contable.sueldos.escribir
+      - sso:
+        - contable.importaciones.escribir
+      - sso:
+        - contable.documentos.escribir
+  /v1/lectura/resultado:
+    get:
+      tags:
+      - Lectura
+      operationId: leerResultado
+      summary: Resultado del período por razón social y, si se pide, por centro de costo
+      description: Ventas, costo de ventas, gastos y resultado en la moneda funcional, con su comparación. Solo
+        asientos registrados.
+      parameters:
+      - $ref: '#/components/parameters/RazonSocial'
+      - name: desde
+        in: query
+        required: true
+        schema:
+          type: string
+          format: date
+      - name: hasta
+        in: query
+        required: true
+        schema:
+          type: string
+          format: date
+      - name: centro_costo_id
+        in: query
+        schema:
+          type: string
+          format: uuid
+        description: Solo las líneas de ese centro de costo
+      - name: comparar_con
+        in: query
+        schema:
+          type: string
+          enum:
+          - periodo_anterior
+          - anio_anterior
+          - presupuesto
+        description: presupuesto, cuando la razón social cargó uno; si no, comparacion viene vacía
+      responses:
+        '200':
+          description: El resultado del período
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LecturaResultado'
+        '422':
+          $ref: '#/components/responses/Invalido'
+        '401':
+          $ref: '#/components/responses/NoAutenticado'
+        '403':
+          $ref: '#/components/responses/SinPermiso'
+        '429':
+          $ref: '#/components/responses/DemasiadasPeticiones'
+      x-fase: 1
+      security:
+      - sso:
+        - contable.lectura.leer
+  /v1/lectura/gastos:
+    get:
+      tags:
+      - Lectura
+      operationId: leerGastos
+      summary: Gastos clasificados por rubro y cuenta, con el contador de desvíos
+      parameters:
+      - $ref: '#/components/parameters/RazonSocial'
+      - name: desde
+        in: query
+        required: true
+        schema:
+          type: string
+          format: date
+      - name: hasta
+        in: query
+        required: true
+        schema:
+          type: string
+          format: date
+      - name: centro_costo_id
+        in: query
+        schema:
+          type: string
+          format: uuid
+        description: Solo las líneas de ese centro de costo
+      responses:
+        '200':
+          description: Los gastos del período
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LecturaGastos'
+        '422':
+          $ref: '#/components/responses/Invalido'
+        '401':
+          $ref: '#/components/responses/NoAutenticado'
+        '403':
+          $ref: '#/components/responses/SinPermiso'
+        '429':
+          $ref: '#/components/responses/DemasiadasPeticiones'
+      x-fase: 1
+      security:
+      - sso:
+        - contable.lectura.leer
+  /v1/lectura/retirable:
+    get:
+      tags:
+      - Lectura
+      operationId: leerRetirable
+      summary: Lo que cada socio puede retirar hoy, según las reglas de la razón social
+      parameters:
+      - $ref: '#/components/parameters/RazonSocial'
+      - name: socio_id
+        in: query
+        schema:
+          type: string
+        description: Un solo socio; sin él, todos
+      responses:
+        '200':
+          description: Lo retirable por socio
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LecturaRetirable'
+        '401':
+          $ref: '#/components/responses/NoAutenticado'
+        '403':
+          $ref: '#/components/responses/SinPermiso'
+        '429':
+          $ref: '#/components/responses/DemasiadasPeticiones'
+      x-fase: 1
+      security:
+      - sso:
+        - contable.lectura.leer
   /v1/suscripciones:
     post:
       tags:
@@ -1543,6 +1759,11 @@ components:
             contable.emision.escribir: Emitir comprobantes fiscales electrónicos
             contable.emision.leer: Leer las emisiones
             erp.conector.leer: Usado por el contable para leer los endpoints /conector del ERP
+            contable.lectura.leer: Leer los números de los tableros del ERP (resultado, gastos, retirable)
+            contable.inventario.escribir: Informar cierres de inventario y transferencias entre locales
+            contable.socios.escribir: Informar retiros de socios
+            contable.sueldos.escribir: Informar recibos de sueldo importados
+            contable.importaciones.escribir: Informar los eventos de una carpeta de importación
   parameters:
     RazonSocial:
       name: DZ-Razon-Social
@@ -1718,6 +1939,11 @@ components:
         cae:
           type: string
           description: Datos de autorización según el país
+        identificador_unico:
+          type: string
+          maxLength: 64
+          description: Identificador único del comprobante cuando el país lo usa (en México, el UUID del CFDI).
+            Si viene, la clave de unicidad es el emisor más este identificador.
     LineaDocumento:
       type: object
       required:
@@ -1913,6 +2139,14 @@ components:
         liquidacion:
           $ref: '#/components/schemas/LiquidacionDelivery'
           description: Solo para tipo liquidacion. Liquidación de una app de delivery, integrada en el ERP de restaurantes.
+        condicion_pago:
+          type: string
+          enum:
+          - contado
+          - credito
+          description: Factura contado o crédito. El paquete fiscal del país la traduce (en México, PUE y PPD).
+        estado_fiscal:
+          $ref: '#/components/schemas/EstadoFiscal'
         version_externa:
           type: integer
           minimum: 1
@@ -2862,3 +3096,257 @@ components:
       - abierto
       - parcial
       - conciliado
+    EstadoFiscal:
+      type: string
+      description: Estado ante el fisco de un comprobante emitido, por el ERP o por el proveedor de facturación electrónica
+      enum:
+      - borrador
+      - enviado
+      - aceptado
+      - rechazado
+      - anulado
+    TipoEventoEntrada:
+      type: string
+      description: 'Lo que el ERP informa por /v1/eventos-erp. Fase en la que el servicio procesa cada uno: 1
+        (salida del 1/3) para inventario.cerrado, transferencia.recibida, unidad.creada, unidad.modificada,
+        caja.arqueada, gasto_efectivo.registrado, retiro_socio.registrado, sueldos.recibos_importados y
+        comprobante.estado_fiscal; 3 para importacion.*.'
+      enum:
+      - inventario.cerrado
+      - transferencia.recibida
+      - unidad.creada
+      - unidad.modificada
+      - caja.arqueada
+      - gasto_efectivo.registrado
+      - retiro_socio.registrado
+      - sueldos.recibos_importados
+      - comprobante.estado_fiscal
+      - importacion.anticipo
+      - importacion.embarque
+      - importacion.despacho
+      - importacion.gasto
+      - importacion.cierre
+    EventoEntrada:
+      type: object
+      description: Un hecho del ERP. La organización sale del token y la razón social del encabezado DZ-Razon-Social.
+      required:
+      - id
+      - tipo
+      - ocurrido
+      - origen
+      - datos
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+          format: uuid
+          description: Id del evento en el ERP; es también la Idempotency-Key
+        tipo:
+          $ref: '#/components/schemas/TipoEventoEntrada'
+        version:
+          type: integer
+          minimum: 1
+          default: 1
+          description: Versión del esquema de datos de ese tipo
+        ocurrido:
+          type: string
+          format: date-time
+        origen:
+          $ref: '#/components/schemas/Referencia'
+          description: El objeto del ERP que lo originó (sistema + id_externo)
+        correlacion:
+          type: string
+          description: Id del evento o pedido que lo causó
+        datos:
+          type: object
+          description: 'Según el tipo: EventoImportacion para importacion.*, InventarioCerrado para
+            inventario.cerrado. El resto se define en la fase que lo procesa.'
+    EventoRecibido:
+      type: object
+      required:
+      - id
+      - tipo
+      - recibido
+      properties:
+        id:
+          type: string
+          format: uuid
+        tipo:
+          $ref: '#/components/schemas/TipoEventoEntrada'
+        recibido:
+          type: string
+          format: date-time
+    EventoImportacion:
+      type: object
+      description: Datos de los eventos importacion.*. Valorizados por el ERP; el contable registra sin recalcular.
+      required:
+      - carpeta
+      - fecha
+      - moneda
+      properties:
+        carpeta:
+          $ref: '#/components/schemas/Referencia'
+        fecha:
+          type: string
+          format: date
+        incoterm:
+          type: string
+          example: FOB
+        moneda:
+          type: string
+          example: USD
+        tipo_cambio:
+          type:
+          - string
+          - 'null'
+        importe:
+          $ref: '#/components/schemas/Monto'
+        concepto:
+          type: string
+          enum:
+          - anticipo
+          - mercaderia
+          - flete
+          - seguro
+          - despachante
+          - impuesto_credito
+          - impuesto_costo
+          - otro
+        documento:
+          $ref: '#/components/schemas/Referencia'
+        costo_final:
+          type: array
+          description: Solo en importacion.cierre. Costo final total y unitario por mercadería, calculado por el ERP.
+          items:
+            type: object
+            properties:
+              articulo:
+                $ref: '#/components/schemas/Referencia'
+              cantidad:
+                $ref: '#/components/schemas/Cantidad'
+              costo_total:
+                $ref: '#/components/schemas/Monto'
+              costo_unitario:
+                $ref: '#/components/schemas/Monto'
+    InventarioCerrado:
+      type: object
+      description: Datos de inventario.cerrado
+      required:
+      - periodo_desde
+      - periodo_hasta
+      - costo_vendido
+      - stock_valorizado
+      properties:
+        periodo_desde:
+          type: string
+          format: date
+        periodo_hasta:
+          type: string
+          format: date
+        unidad_externa:
+          type: string
+        costo_vendido:
+          $ref: '#/components/schemas/Monto'
+        mermas:
+          type: array
+          items:
+            type: object
+            properties:
+              tipo:
+                type: string
+                example: vencimiento
+              importe:
+                $ref: '#/components/schemas/Monto'
+        varianza:
+          $ref: '#/components/schemas/Monto'
+        stock_valorizado:
+          $ref: '#/components/schemas/Monto'
+    LecturaResultado:
+      type: object
+      properties:
+        moneda:
+          type: string
+        desde:
+          type: string
+          format: date
+        hasta:
+          type: string
+          format: date
+        ventas:
+          $ref: '#/components/schemas/Monto'
+        costo_ventas:
+          $ref: '#/components/schemas/Monto'
+        gastos:
+          $ref: '#/components/schemas/Monto'
+        resultado:
+          $ref: '#/components/schemas/Monto'
+        comparacion:
+          type:
+          - object
+          - 'null'
+          properties:
+            base:
+              type: string
+              enum:
+              - periodo_anterior
+              - anio_anterior
+              - presupuesto
+            resultado:
+              $ref: '#/components/schemas/Monto'
+            variacion_pct:
+              type:
+              - string
+              - 'null'
+              description: Texto decimal; vacío si la base es cero
+        periodo_cerrado:
+          type: boolean
+          description: false si algún mes del rango todavía puede cambiar
+    LecturaGastos:
+      type: object
+      properties:
+        moneda:
+          type: string
+        desvios:
+          type: integer
+          description: Cantidad de gastos del período fuera de lo esperado
+        lineas:
+          type: array
+          items:
+            type: object
+            properties:
+              rubro:
+                type: string
+              cuenta_codigo:
+                type: string
+              cuenta_nombre:
+                type: string
+              centro_costo_id:
+                type:
+                - string
+                - 'null'
+                format: uuid
+              importe:
+                $ref: '#/components/schemas/Monto'
+    LecturaRetirable:
+      type: object
+      properties:
+        moneda:
+          type: string
+        al:
+          type: string
+          format: date
+        socios:
+          type: array
+          items:
+            type: object
+            properties:
+              socio_id:
+                type: string
+              nombre:
+                type: string
+              participacion_pct:
+                type: string
+              retirado_en_el_ejercicio:
+                $ref: '#/components/schemas/Monto'
+              retirable_hoy:
+                $ref: '#/components/schemas/Monto'

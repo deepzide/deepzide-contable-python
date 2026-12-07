@@ -29,6 +29,10 @@ TipoDocumento = Literal[
     "otro",
 ]
 Direccion = Literal["venta", "compra"]
+#: Cash or credit sale; each country's tax package translates it (PUE and PPD in Mexico).
+CondicionPago = Literal["contado", "credito"]
+#: Where an issued voucher stands with the tax authority.
+EstadoFiscal = Literal["borrador", "enviado", "aceptado", "rechazado", "anulado"]
 EstadoContable = Literal["capturado", "validado", "en_aprobacion", "registrado", "observado", "duplicado", "rechazado"]
 
 
@@ -57,6 +61,8 @@ class DatosFiscales(TypedDict):
     emisor_id_fiscal: NotRequired[str]
     receptor_id_fiscal: NotRequired[str]
     cae: NotRequired[str]
+    #: The voucher's own id where the country assigns one (a CFDI's UUID): with the issuer, its uniqueness key.
+    identificador_unico: NotRequired[str]
 
 
 class Totales(TypedDict):
@@ -120,6 +126,8 @@ class DocumentoEntrada(TypedDict):
     unidad_externa: NotRequired[str]
     lote: NotRequired[dict[str, Any]]
     liquidacion: NotRequired[dict[str, Any]]
+    condicion_pago: NotRequired[CondicionPago]
+    estado_fiscal: NotRequired[EstadoFiscal]
 
 
 class Documento(TypedDict, total=False):
@@ -140,6 +148,8 @@ class Documento(TypedDict, total=False):
     vencimientos: list[dict[str, Any]]
     origen: dict[str, Any]
     version_externa: int
+    condicion_pago: CondicionPago
+    estado_fiscal: EstadoFiscal
     origenes: list[dict[str, Any]]
     adjuntos: list[dict[str, Any]]
     asientos: list[dict[str, Any]]
