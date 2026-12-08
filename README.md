@@ -72,6 +72,10 @@ client.counterparties.replicate(
     },
 )
 cuentas = client.masters.chart_of_accounts()
+# Solo si la organización eligió que el ERP mantiene sus centros de costo:
+client.masters.replicate_cost_center(
+    "LOC-CENTRO", {"nombre": "Local Centro", "padre_codigo": "MVD", "vigente_desde": "2026-12-01"}
+)
 ```
 
 Para `version_externa` se usa un número que crezca con cada cambio del registro en el ERP, por ejemplo el timestamp de `updated_at` en segundos o la cantidad de versiones de su historial. Una versión igual o menor a la ya aplicada se ignora: reenviar es seguro.

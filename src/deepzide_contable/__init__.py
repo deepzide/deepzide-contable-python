@@ -8,11 +8,12 @@
 Standard library only. See the README for the full guide.
 """
 
-__version__ = "1.1.0rc2"
+__version__ = "1.1.0rc3"
 
 from deepzide_contable.client import (  # __version__ first: the client reads it
     ApiResponse,
     ConnectorClient,
+    CostCenterResult,
     DocumentResult,
     EmissionResult,
     EventPage,
@@ -41,6 +42,7 @@ __all__ = [
     "ConflictError",
     "ConnectorClient",
     "ConnectorError",
+    "CostCenterResult",
     "DocumentResult",
     "EmissionResult",
     "EventPage",

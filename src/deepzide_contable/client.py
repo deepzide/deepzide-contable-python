@@ -35,6 +35,7 @@ from deepzide_contable.types import (
     Acuse,
     BaseComparacion,
     CentroCosto,
+    CentroCostoReplica,
     Correccion,
     Cuenta,
     Documento,
@@ -121,6 +122,17 @@ class EmissionResult:
 class ReplicaResult:
     tercero: dict[str, Any]
     #: 201 when the counterparty was created, 200 when updated (or an older version was ignored).
+    status: int
+
+    @property
+    def created(self) -> bool:
+        return self.status == 201  # noqa: PLR2004
+
+
+@dataclass(frozen=True)
+class CostCenterResult:
+    centro: CentroCosto
+    #: 201 when the cost center was created, 200 when updated.
     status: int
 
     @property
@@ -495,6 +507,18 @@ class Masters(_Resource):
     def cost_centers(self, *, legal_entity_id: str | uuid.UUID | None = None) -> list[CentroCosto]:
         response = self._client.request("GET", "v1/centros-costo", legal_entity_id=legal_entity_id)
         return cast(list[CentroCosto], response.data)
+
+    def replicate_cost_center(
+        self, codigo: str, centro: CentroCostoReplica, *, legal_entity_id: str | uuid.UUID | None = None
+    ) -> CostCenterResult:
+        """Create or update a cost center by its code: rename, move (from ``vigente_desde``) or (in)activate it.
+
+        Only when the organization chose the ERP as keeper of its cost centers; otherwise ``ConflictError`` with
+        ``codigo`` ``ESTRUCTURA_DEL_SERVICIO``.
+        """
+        path = f"v1/centros-costo/{urllib.parse.quote(codigo, safe='')}"
+        response = self._client.request("PUT", path, json_body=centro, legal_entity_id=legal_entity_id)
+        return CostCenterResult(cast(CentroCosto, response.data), response.status)
 
     def map_units(self, mapeos: Sequence[MapeoUnidad]) -> list[dict[str, Any]]:
         """Assign each location (``unidad_externa``) to a legal entity; repeating it replaces the mapping."""
