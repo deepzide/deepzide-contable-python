@@ -2,7 +2,13 @@
 
 Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). Versiones: [PEP 440](https://peps.python.org/pep-0440/).
 
-## 1.1.0rc4 (sin publicar)
+## 1.1.0rc5 (sin publicar)
+
+Contrato `contable-conector-v1` (`1.1.0-rc.5`). Compatible con 1.1.0rc4.
+
+- El servicio procesa `unidad.creada` y `unidad.modificada` por `client.erp_events.send(...)`. Tipo nuevo `UnidadErp` (`nombre`, `centro_costo_codigo`) para sus `datos`: con `centro_costo_codigo` el local queda mapeado a ese centro; sin él, uno nuevo espera en los locales pendientes del contador.
+
+## 1.1.0rc4 (8/12/2026)
 
 Contrato `contable-conector-v1` (`1.1.0-rc.4`). Compatible con 1.1.0rc3.
 

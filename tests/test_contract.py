@@ -40,6 +40,7 @@ def contract() -> dict[str, Any]:
         (types.EventoEntrada, "EventoEntrada"),
         (types.EventoRecibido, "EventoRecibido"),
         (types.ComprobanteEstadoFiscal, "ComprobanteEstadoFiscal"),
+        (types.UnidadErp, "UnidadErp"),
         (types.Referencia, "Referencia"),
         (types.EmisionEntrada, "EmisionEntrada"),
         (types.Emision, "Emision"),

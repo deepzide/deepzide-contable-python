@@ -228,7 +228,23 @@ recibido = client.erp_events.send(
 recibido.created  # False si ese id ya había llegado con el mismo contenido
 ```
 
-Cada tipo exige el scope de su familia (`contable.documentos.escribir` para `comprobante.estado_fiscal`). Hoy el servicio procesa `comprobante.estado_fiscal`; los demás tipos responden `ValidationError` con `codigo` `TIPO_NO_SOPORTADO` hasta su fase. El servicio lo procesa en segundo plano: si el comprobante todavía no llegó, el evento queda fallido y la organización lo reintenta desde el servicio.
+Un local del ERP se informa igual, con `origen.id_externo` igual a la `unidad_externa` de sus documentos:
+
+```python
+client.erp_events.send(
+    {
+        "id": str(uuid.uuid4()),
+        "tipo": "unidad.creada",  # o unidad.modificada: hacen lo mismo
+        "ocurrido": dt.datetime.now(dt.UTC),
+        "origen": {"sistema": "uruframe", "id_externo": "local-centro"},
+        "datos": {"nombre": "Local Centro", "centro_costo_codigo": "CEN"},  # UnidadErp
+    }
+)
+```
+
+Con `centro_costo_codigo` el local queda mapeado a ese centro activo; sin él, uno nuevo espera a que el contador lo mapee en el servicio, y uno ya mapeado solo toma el nombre.
+
+Cada tipo exige el scope de su familia (`contable.documentos.escribir` para `comprobante.estado_fiscal`, `contable.maestros.escribir` para `unidad.*`). Hoy el servicio procesa `comprobante.estado_fiscal`, `unidad.creada` y `unidad.modificada`; los demás tipos responden `ValidationError` con `codigo` `TIPO_NO_SOPORTADO` hasta su fase. El servicio lo procesa en segundo plano: si el comprobante todavía no llegó, el evento queda fallido y la organización lo reintenta desde el servicio.
 
 ### Errores
 

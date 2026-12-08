@@ -304,6 +304,17 @@ class ComprobanteEstadoFiscal(TypedDict):
     estado_fiscal: EstadoFiscal
 
 
+class UnidadErp(TypedDict, total=False):
+    """``datos`` of ``unidad.creada`` and ``unidad.modificada``: the location is the event's ``origen.id_externo``.
+
+    With ``centro_costo_codigo`` the location is mapped to that active center; without it, a mapped location only
+    takes the name and a new one waits for the accountant in the service's pending units.
+    """
+
+    nombre: str
+    centro_costo_codigo: str | None
+
+
 class Receptor(TypedDict):
     """The receiver of an issued CFE (an e-Factura and its notes need a RUT)."""
 
