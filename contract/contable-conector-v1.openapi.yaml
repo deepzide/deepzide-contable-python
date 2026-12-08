@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: DeepZide Contable, Conector SDK
-  version: 1.1.0-rc.4
+  version: 1.1.0-rc.5
   summary: Contrato entre el módulo contable DeepZide y cualquier ERP.
   description: 'Contrato único entre el Servicio de Contabilidad DeepZide y cualquier ERP (Uruframe, Viventi, ERPs
     externos).
@@ -3270,8 +3270,8 @@ components:
         datos:
           type: object
           description: 'Según el tipo: EventoImportacion para importacion.*, InventarioCerrado para
-            inventario.cerrado, ComprobanteEstadoFiscal para comprobante.estado_fiscal. El resto se define en la
-            fase que lo procesa.'
+            inventario.cerrado, ComprobanteEstadoFiscal para comprobante.estado_fiscal, UnidadErp para
+            unidad.creada y unidad.modificada. El resto se define en la fase que lo procesa.'
     EventoRecibido:
       type: object
       required:
@@ -3349,6 +3349,26 @@ components:
       properties:
         estado_fiscal:
           $ref: '#/components/schemas/EstadoFiscal'
+    UnidadErp:
+      type: object
+      description: 'Datos de unidad.creada y unidad.modificada: un local del ERP, que es origen.id_externo (la
+        misma unidad_externa de los documentos). Los dos tipos hacen lo mismo: una modificación de un local
+        desconocido lo da de alta. Con centro_costo_codigo, el local queda mapeado a ese centro activo de la razón
+        social del encabezado, como con PUT /v1/mapeos/unidades, y sus documentos retenidos siguen. Sin él, un
+        local ya mapeado solo toma el nombre, y uno nuevo espera en los locales pendientes hasta que el contador
+        lo mapee; uno que el contador rechazó sigue rechazado. Un código inexistente o inactivo deja el evento
+        fallido.'
+      properties:
+        nombre:
+          type: string
+          maxLength: 150
+          description: Cómo llama el ERP al local; vacío conserva el que tenía
+        centro_costo_codigo:
+          type:
+          - string
+          - 'null'
+          maxLength: 63
+          description: Código de un centro de costo activo de la razón social
     InventarioCerrado:
       type: object
       description: Datos de inventario.cerrado
