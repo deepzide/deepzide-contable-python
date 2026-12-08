@@ -33,6 +33,7 @@ from deepzide_contable.errors import ConnectorError, TransportError, error_for
 from deepzide_contable.transport import HttpResponse, Transport, UrllibTransport
 from deepzide_contable.types import (
     Acuse,
+    BaseComparacion,
     CentroCosto,
     Correccion,
     Cuenta,
@@ -40,6 +41,8 @@ from deepzide_contable.types import (
     DocumentoEntrada,
     Emision,
     EmisionEntrada,
+    LecturaGastos,
+    LecturaResultado,
     MapeoUnidad,
     Sobre,
     Suscripcion,
@@ -181,6 +184,7 @@ class ConnectorClient:
         self.events = Events(self)
         self.subscriptions = Subscriptions(self)
         self.emissions = Emissions(self)
+        self.reading = Reading(self)
 
     def for_legal_entity(self, legal_entity_id: str | uuid.UUID) -> ConnectorClient:
         """The same client (and token) with another default legal entity."""
@@ -189,7 +193,7 @@ class ConnectorClient:
         other.legal_entity_id = str(legal_entity_id)
         other.documents, other.counterparties = Documents(other), Counterparties(other)
         other.masters, other.events, other.subscriptions = Masters(other), Events(other), Subscriptions(other)
-        other.emissions = Emissions(other)
+        other.emissions, other.reading = Emissions(other), Reading(other)
         return other
 
     # --- Transport, retries and errors --------------------------------------------------------
@@ -496,6 +500,40 @@ class Masters(_Resource):
         """Assign each location (``unidad_externa``) to a legal entity; repeating it replaces the mapping."""
         response = self._client.request("PUT", "v1/mapeos/unidades", json_body=list(mapeos), with_legal_entity=False)
         return cast(list[dict[str, Any]], response.data)
+
+
+class Reading(_Resource):
+    """``/v1/lectura``: what the system's dashboards show of the books (posted entries, functional currency).
+
+    Needs the ``contable.lectura.leer`` scope.
+    """
+
+    def result(
+        self,
+        desde: dt.date | str,
+        hasta: dt.date | str,
+        *,
+        centro_costo_id: str | uuid.UUID | None = None,
+        comparar_con: BaseComparacion | None = None,
+        legal_entity_id: str | uuid.UUID | None = None,
+    ) -> LecturaResultado:
+        """Sales, cost of sales, expenses and result of the range, compared with ``comparar_con``."""
+        params = {"desde": desde, "hasta": hasta, "centro_costo_id": centro_costo_id, "comparar_con": comparar_con}
+        response = self._client.request("GET", "v1/lectura/resultado", params=params, legal_entity_id=legal_entity_id)
+        return cast(LecturaResultado, response.data)
+
+    def expenses(
+        self,
+        desde: dt.date | str,
+        hasta: dt.date | str,
+        *,
+        centro_costo_id: str | uuid.UUID | None = None,
+        legal_entity_id: str | uuid.UUID | None = None,
+    ) -> LecturaGastos:
+        """The expenses of the range per account and cost center, and the count of unusual purchases."""
+        params = {"desde": desde, "hasta": hasta, "centro_costo_id": centro_costo_id}
+        response = self._client.request("GET", "v1/lectura/gastos", params=params, legal_entity_id=legal_entity_id)
+        return cast(LecturaGastos, response.data)
 
 
 class Events(_Resource):

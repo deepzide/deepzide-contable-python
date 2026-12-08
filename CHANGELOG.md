@@ -8,7 +8,8 @@ Contrato `contable-conector-v1` (`1.1.0-rc.1`). Todo es compatible con 1.0.0rc1.
 
 - `DatosFiscales.identificador_unico`: el identificador único del comprobante donde el país lo usa (el UUID del CFDI en México). Con el emisor, es la clave de unicidad del documento.
 - `DocumentoEntrada` y `Documento`: `condicion_pago` (`CondicionPago`: `contado`, `credito`) y `estado_fiscal` (`EstadoFiscal`).
-- El contrato incluido trae la API de lectura (`/v1/lectura/*`) y `POST /v1/eventos-erp`. El cliente las sumará cuando el servicio las ofrezca.
+- `client.reading.result(...)` y `client.reading.expenses(...)`: la API de lectura (`GET /v1/lectura/resultado` y `/gastos`, scope `contable.lectura.leer`), con los tipos `LecturaResultado`, `ComparacionResultado`, `LecturaGastos` y `LineaGasto`.
+- El contrato incluido trae además `GET /v1/lectura/retirable` y `POST /v1/eventos-erp`. El cliente los sumará cuando el servicio los ofrezca.
 
 ## 1.0.0rc1 (4/12/2026)
 

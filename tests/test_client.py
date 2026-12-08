@@ -356,3 +356,22 @@ def test_an_e_remito_goes_without_prices_and_a_pdf_comes_as_bytes(
         b"%PDF-1.4 remito",
     )
     assert pending.value.codigo == "EMISION_NO_EMITIDA"
+
+
+def test_reading_sends_the_range_and_its_filters_as_text(client: ConnectorClient, transport: FakeTransport) -> None:
+    result = {"moneda": "UYU", "resultado": "450.00", "comparacion": None, "periodo_cerrado": False}
+    transport.responses += [reply(200, result), reply(200, {"moneda": "UYU", "desvios": 0, "lineas": []})]
+
+    found = client.reading.result(dt.date(2026, 11, 1), "2026-11-30", comparar_con="periodo_anterior")
+    expenses = client.reading.expenses(dt.date(2026, 11, 1), dt.date(2026, 11, 30), centro_costo_id=uuid.UUID(int=7))
+
+    first, second = transport.api
+    assert (first.method, urllib.parse.urlsplit(first.url).path) == ("GET", "/api/connector/v1/lectura/resultado")
+    assert urllib.parse.parse_qs(urllib.parse.urlsplit(first.url).query) == {
+        "desde": ["2026-11-01"],
+        "hasta": ["2026-11-30"],
+        "comparar_con": ["periodo_anterior"],
+    }
+    assert first.headers["DZ-Razon-Social"] == ENTITY
+    assert urllib.parse.parse_qs(urllib.parse.urlsplit(second.url).query)["centro_costo_id"] == [str(uuid.UUID(int=7))]
+    assert (found["resultado"], expenses["desvios"]) == ("450.00", 0)

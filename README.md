@@ -184,6 +184,25 @@ pdf = client.emissions.pdf(emision_id)  # bytes; formato="ticket" para la impres
 
 Mientras el proveedor no lo emitió, responde `ConflictError` con `codigo` `EMISION_NO_EMITIDA`. Si el proveedor no responde, `ServerError` (503); en ese caso hay que reintentar más tarde.
 
+### Leer el resultado y los gastos
+
+Para los tableros del sistema. Necesita el scope `contable.lectura.leer` y responde con asientos registrados, en la moneda funcional de la razón social.
+
+```python
+import datetime as dt
+
+resultado = client.reading.result(dt.date(2026, 11, 1), dt.date(2026, 11, 30), comparar_con="periodo_anterior")
+resultado["ventas"], resultado["costo_ventas"], resultado["gastos"], resultado["resultado"]
+resultado["comparacion"]  # {"base", "resultado", "variacion_pct"} o None
+resultado["periodo_cerrado"]  # False mientras algún mes del rango pueda cambiar
+
+gastos = client.reading.expenses(dt.date(2026, 11, 1), dt.date(2026, 11, 30), centro_costo_id=local_id)
+gastos["desvios"]  # compras del rango fuera del rango habitual del proveedor
+gastos["lineas"]  # [{"rubro", "cuenta_codigo", "cuenta_nombre", "centro_costo_id", "importe"}]
+```
+
+`comparar_con` acepta `periodo_anterior`, `anio_anterior` o `presupuesto` (este último devuelve `comparacion` en `None` mientras el servicio no guarde presupuestos).
+
 ### Errores
 
 ```python

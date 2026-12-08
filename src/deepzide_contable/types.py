@@ -318,3 +318,47 @@ class Emision(TypedDict, total=False):
     origen: dict[str, str]
     creado: str
     modificado: str
+
+
+# --- Reading (``/v1/lectura``) ------------------------------------------------------------------------
+
+BaseComparacion = Literal["periodo_anterior", "anio_anterior", "presupuesto"]
+
+
+class ComparacionResultado(TypedDict):
+    base: BaseComparacion
+    resultado: str
+    #: Percent as decimal text; ``None`` when the base is zero.
+    variacion_pct: str | None
+
+
+class LecturaResultado(TypedDict):
+    """Sales, cost of sales, expenses (positive) and the result of a range, in the functional currency."""
+
+    moneda: str
+    desde: str
+    hasta: str
+    ventas: str
+    costo_ventas: str
+    gastos: str
+    resultado: str
+    #: ``None`` without ``comparar_con``, or with ``presupuesto`` while the service keeps no budgets.
+    comparacion: ComparacionResultado | None
+    #: ``False`` while some month of the range may still change.
+    periodo_cerrado: bool
+
+
+class LineaGasto(TypedDict):
+    rubro: str
+    cuenta_codigo: str
+    cuenta_nombre: str
+    centro_costo_id: str | None
+    importe: str
+
+
+class LecturaGastos(TypedDict):
+    """The expenses of a range per account and cost center, and how many purchases were unusual."""
+
+    moneda: str
+    desvios: int
+    lineas: list[LineaGasto]
