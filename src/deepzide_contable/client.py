@@ -42,6 +42,8 @@ from deepzide_contable.types import (
     DocumentoEntrada,
     Emision,
     EmisionEntrada,
+    EventoEntrada,
+    EventoRecibido,
     LecturaGastos,
     LecturaResultado,
     MapeoUnidad,
@@ -141,6 +143,19 @@ class CostCenterResult:
 
 
 @dataclass(frozen=True)
+class ErpEventResult:
+    """``POST /v1/eventos-erp``: the receipt and whether the event is new."""
+
+    evento: EventoRecibido
+    #: 202: received now, processed in the background. 200: the same event had already arrived.
+    status: int
+
+    @property
+    def created(self) -> bool:
+        return self.status == 202  # noqa: PLR2004
+
+
+@dataclass(frozen=True)
 class EventPage:
     eventos: list[Sobre]
     #: Pass it as ``desde_secuencia`` next time (it is exclusive).
@@ -194,6 +209,7 @@ class ConnectorClient:
         self.counterparties = Counterparties(self)
         self.masters = Masters(self)
         self.events = Events(self)
+        self.erp_events = ErpEvents(self)
         self.subscriptions = Subscriptions(self)
         self.emissions = Emissions(self)
         self.reading = Reading(self)
@@ -593,6 +609,26 @@ class Events(_Resource):
             if not page.eventos or page.ultima_secuencia <= sequence:
                 return
             sequence = page.ultima_secuencia
+
+
+class ErpEvents(_Resource):
+    """``/v1/eventos-erp``: facts of the ERP that have no endpoint of their own."""
+
+    def send(self, evento: EventoEntrada, *, legal_entity_id: str | uuid.UUID | None = None) -> ErpEventResult:
+        """Report an event; its ``id`` is the idempotency key, so sending it again is safe.
+
+        Each type needs the scope of its family. A type the service does not process yet raises
+        ``ValidationError`` with ``codigo`` ``TIPO_NO_SOPORTADO``; the same ``id`` with another body,
+        ``ConflictError``. ``origen.sistema`` must be the credential's system.
+        """
+        response = self._client.request(
+            "POST",
+            "v1/eventos-erp",
+            json_body=evento,
+            idempotency_key=str(evento["id"]),
+            legal_entity_id=legal_entity_id,
+        )
+        return ErpEventResult(cast(EventoRecibido, response.data), response.status)
 
 
 class Subscriptions(_Resource):

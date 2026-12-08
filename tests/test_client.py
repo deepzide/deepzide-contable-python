@@ -24,7 +24,7 @@ from deepzide_contable import (
     stable_key,
 )
 from deepzide_contable.transport import HttpResponse
-from deepzide_contable.types import DocumentoEntrada
+from deepzide_contable.types import DocumentoEntrada, EventoEntrada
 from tests.conftest import BASE, ENTITY, TOKEN, Clock, FakeTransport, reply
 
 DOCUMENT: DocumentoEntrada = {
@@ -256,6 +256,26 @@ def test_a_cost_center_kept_by_the_erp_is_replicated_by_its_code(
     )
     assert put.json() == {"nombre": "Local", "padre_codigo": "MVD", "vigente_desde": "2026-12-01"}
     assert (result.created, result.centro["id"]) == (True, "c-1")
+
+
+def test_an_erp_event_goes_with_its_id_as_the_key(client: ConnectorClient, transport: FakeTransport) -> None:
+    receipt = {"id": "9b1c", "tipo": "comprobante.estado_fiscal", "recibido": "2026-12-08T12:00:00Z"}
+    transport.responses += [reply(202, receipt), reply(200, receipt)]
+    event: EventoEntrada = {
+        "id": "9b1c",
+        "tipo": "comprobante.estado_fiscal",
+        "ocurrido": dt.datetime(2026, 12, 8, 12, 0, tzinfo=dt.UTC),
+        "origen": {"sistema": "uruframe", "id_externo": "FV-981"},
+        "datos": {"estado_fiscal": "aceptado"},
+    }
+
+    first = client.erp_events.send(event)
+    again = client.erp_events.send(event)
+
+    post = transport.api[0]
+    assert (post.method, post.url, post.headers["Idempotency-Key"]) == ("POST", f"{BASE}/v1/eventos-erp", "9b1c")
+    assert post.json()["ocurrido"].startswith("2026-12-08T12:00:00")
+    assert (first.created, again.created, again.evento["id"]) == (True, False, "9b1c")
 
 
 def test_masters_events_and_subscriptions(client: ConnectorClient, transport: FakeTransport) -> None:

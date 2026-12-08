@@ -262,6 +262,48 @@ class Sobre(TypedDict):
     correlacion: NotRequired[str]
 
 
+TipoEventoEntrada = Literal[
+    "inventario.cerrado",
+    "transferencia.recibida",
+    "unidad.creada",
+    "unidad.modificada",
+    "caja.arqueada",
+    "gasto_efectivo.registrado",
+    "retiro_socio.registrado",
+    "sueldos.recibos_importados",
+    "comprobante.estado_fiscal",
+    "importacion.anticipo",
+    "importacion.embarque",
+    "importacion.despacho",
+    "importacion.gasto",
+    "importacion.cierre",
+]
+
+
+class EventoEntrada(TypedDict):
+    """A fact of the ERP for ``POST /v1/eventos-erp``. ``id`` is also the idempotency key."""
+
+    id: str
+    tipo: TipoEventoEntrada
+    ocurrido: dt.datetime | str
+    origen: Referencia
+    datos: dict[str, Any]
+    version: NotRequired[int]
+    correlacion: NotRequired[str]
+
+
+class EventoRecibido(TypedDict):
+    id: str
+    tipo: TipoEventoEntrada
+    recibido: str
+
+
+class ComprobanteEstadoFiscal(TypedDict):
+    """``datos`` of ``comprobante.estado_fiscal``: the document is the one the event's ``origen`` names."""
+
+    estado_fiscal: EstadoFiscal
+
+
 class Receptor(TypedDict):
     """The receiver of an issued CFE (an e-Factura and its notes need a RUT)."""
 
