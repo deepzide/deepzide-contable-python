@@ -212,6 +212,19 @@ class CentroCosto(TypedDict):
     codigo: str
     nombre: str
     padre_id: NotRequired[str | None]
+    tipo: NotRequired[Literal["operativo", "apoyo"]]
+    activo: NotRequired[bool]
+
+
+class CentroCostoReplica(TypedDict):
+    """``PUT /v1/centros-costo/{codigo}``: a cost center the connected system keeps (when the organization chose
+    the ERP as keeper of its cost centers)."""
+
+    nombre: str
+    padre_codigo: NotRequired[str | None]
+    activo: NotRequired[bool]
+    tipo: NotRequired[Literal["operativo", "apoyo"] | None]
+    vigente_desde: NotRequired[str | None]
 
 
 class MapeoUnidad(TypedDict):

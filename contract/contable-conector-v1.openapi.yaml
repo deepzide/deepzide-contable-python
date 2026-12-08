@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: DeepZide Contable, Conector SDK
-  version: 1.1.0-rc.2
+  version: 1.1.0-rc.3
   summary: Contrato entre el módulo contable DeepZide y cualquier ERP.
   description: 'Contrato único entre el Servicio de Contabilidad DeepZide y cualquier ERP (Uruframe, Viventi, ERPs
     externos).
@@ -733,6 +733,63 @@ paths:
       security:
       - sso:
         - contable.maestros.leer
+  /v1/centros-costo/{codigo}:
+    put:
+      tags:
+      - Maestros
+      operationId: replicarCentroCosto
+      summary: Crear o actualizar un centro de costo que mantiene el ERP, por su código
+      description: 'Solo si la organización o la razón social eligió que el ERP mantiene sus centros de costo; si
+        no, 409 `ESTRUCTURA_DEL_SERVICIO`. Crea el centro si el código es nuevo; si no, lo renombra, lo mueve y lo
+        activa o inactiva. Un padre nuevo cuenta desde `vigente_desde` (hoy si viene vacío): las líneas anteriores
+        siguen sumando en el padre anterior. Las mismas reglas que en el servicio contable: 409 con el motivo
+        (`CENTER_HAS_CHILDREN`, `MOVE_BEFORE_LAST`, `MOVE_IN_CLOSED_PERIOD`…).'
+      parameters:
+      - $ref: '#/components/parameters/RazonSocial'
+      - name: codigo
+        in: path
+        required: true
+        schema:
+          type: string
+          maxLength: 63
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CentroCostoReplica'
+      responses:
+        '200':
+          description: Actualizado
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CentroCosto'
+        '201':
+          description: Creado
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CentroCosto'
+        '401':
+          $ref: '#/components/responses/NoAutenticado'
+        '403':
+          $ref: '#/components/responses/SinPermiso'
+        '409':
+          description: El servicio contable mantiene los centros (`ESTRUCTURA_DEL_SERVICIO`), o el cambio rompe una
+            regla del árbol
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problema'
+        '422':
+          $ref: '#/components/responses/Invalido'
+        '429':
+          $ref: '#/components/responses/DemasiadasPeticiones'
+      x-fase: 1
+      security:
+      - sso:
+        - contable.maestros.escribir
   /v1/mapeos/unidades:
     put:
       tags:
@@ -2621,6 +2678,47 @@ components:
           - string
           - 'null'
           format: uuid
+        tipo:
+          type: string
+          enum:
+          - operativo
+          - apoyo
+          description: '`apoyo`: sus costos pasan a los centros operativos con reglas de distribución.'
+        activo:
+          type: boolean
+    CentroCostoReplica:
+      type: object
+      required:
+      - nombre
+      properties:
+        nombre:
+          type: string
+          maxLength: 150
+        padre_codigo:
+          type:
+          - string
+          - 'null'
+          maxLength: 63
+          description: Código del padre en la misma razón social; vacío, el primer nivel.
+        activo:
+          type: boolean
+          default: true
+        tipo:
+          type:
+          - string
+          - 'null'
+          enum:
+          - operativo
+          - apoyo
+          - null
+          description: Vacío conserva el del centro (uno nuevo es operativo).
+        vigente_desde:
+          type:
+          - string
+          - 'null'
+          format: date
+          description: Desde cuándo cuenta un padre nuevo; vacío, hoy. No futura, no en un mes cerrado y posterior
+            al último cambio de padre del centro.
     Suscripcion:
       type: object
       required:

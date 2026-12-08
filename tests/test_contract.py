@@ -35,6 +35,7 @@ def contract() -> dict[str, Any]:
         (types.Tercero, "Tercero"),
         (types.Cuenta, "Cuenta"),
         (types.CentroCosto, "CentroCosto"),
+        (types.CentroCostoReplica, "CentroCostoReplica"),
         (types.Sobre, "Sobre"),
         (types.Referencia, "Referencia"),
         (types.EmisionEntrada, "EmisionEntrada"),

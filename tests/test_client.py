@@ -239,6 +239,25 @@ def test_correction_acknowledgement_and_counterparty_replica(client: ConnectorCl
     assert len([request for request in transport.sent if request.url.endswith("/oauth/token")]) == 1  # token shared
 
 
+def test_a_cost_center_kept_by_the_erp_is_replicated_by_its_code(
+    client: ConnectorClient, transport: FakeTransport
+) -> None:
+    transport.responses += [reply(201, {"id": "c-1", "codigo": "LOC 1", "nombre": "Local", "tipo": "operativo"})]
+
+    result = client.masters.replicate_cost_center(
+        "LOC 1", {"nombre": "Local", "padre_codigo": "MVD", "vigente_desde": "2026-12-01"}
+    )
+
+    (put,) = transport.api
+    assert (put.method, put.url, "Idempotency-Key" in put.headers) == (
+        "PUT",
+        f"{BASE}/v1/centros-costo/LOC%201",
+        False,
+    )
+    assert put.json() == {"nombre": "Local", "padre_codigo": "MVD", "vigente_desde": "2026-12-01"}
+    assert (result.created, result.centro["id"]) == (True, "c-1")
+
+
 def test_masters_events_and_subscriptions(client: ConnectorClient, transport: FakeTransport) -> None:
     event = {"id": "e-1", "tipo": "documento.registrado", "secuencia": 41}
     transport.responses += [
