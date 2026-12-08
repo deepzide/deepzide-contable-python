@@ -208,6 +208,28 @@ gastos["lineas"]  # [{"rubro", "cuenta_codigo", "cuenta_nombre", "centro_costo_i
 
 `comparar_con` acepta `periodo_anterior`, `anio_anterior` o `presupuesto` (este último devuelve `comparacion` en `None` mientras el servicio no guarde presupuestos).
 
+### Informar hechos del ERP
+
+Lo que no tiene endpoint propio (inventario, cajas, socios, sueldos, importaciones, unidades y estado fiscal) va por `client.erp_events.send`. El `id` del evento es la clave de idempotencia: reenviarlo es seguro.
+
+```python
+import datetime as dt
+import uuid
+
+recibido = client.erp_events.send(
+    {
+        "id": str(uuid.uuid4()),  # guárdelo con el hecho: si reintenta, use el mismo
+        "tipo": "comprobante.estado_fiscal",
+        "ocurrido": dt.datetime.now(dt.UTC),
+        "origen": {"sistema": "uruframe", "id_externo": "FV-981"},  # el comprobante enviado con ese id
+        "datos": {"estado_fiscal": "aceptado"},
+    }
+)
+recibido.created  # False si ese id ya había llegado con el mismo contenido
+```
+
+Cada tipo exige el scope de su familia (`contable.documentos.escribir` para `comprobante.estado_fiscal`). Hoy el servicio procesa `comprobante.estado_fiscal`; los demás tipos responden `ValidationError` con `codigo` `TIPO_NO_SOPORTADO` hasta su fase. El servicio lo procesa en segundo plano: si el comprobante todavía no llegó, el evento queda fallido y la organización lo reintenta desde el servicio.
+
 ### Errores
 
 ```python

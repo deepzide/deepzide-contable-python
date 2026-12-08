@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: DeepZide Contable, Conector SDK
-  version: 1.1.0-rc.3
+  version: 1.1.0-rc.4
   summary: Contrato entre el módulo contable DeepZide y cualquier ERP.
   description: 'Contrato único entre el Servicio de Contabilidad DeepZide y cualquier ERP (Uruframe, Viventi, ERPs
     externos).
@@ -3270,7 +3270,8 @@ components:
         datos:
           type: object
           description: 'Según el tipo: EventoImportacion para importacion.*, InventarioCerrado para
-            inventario.cerrado. El resto se define en la fase que lo procesa.'
+            inventario.cerrado, ComprobanteEstadoFiscal para comprobante.estado_fiscal. El resto se define en la
+            fase que lo procesa.'
     EventoRecibido:
       type: object
       required:
@@ -3338,6 +3339,16 @@ components:
                 $ref: '#/components/schemas/Monto'
               costo_unitario:
                 $ref: '#/components/schemas/Monto'
+    ComprobanteEstadoFiscal:
+      type: object
+      description: 'Datos de comprobante.estado_fiscal. El comprobante es el que el sistema envió con
+        origen.id_externo igual al origen del evento, en la razón social del encabezado. Si no existe todavía, el
+        evento queda fallido y la organización puede reintentarlo cuando llegue.'
+      required:
+      - estado_fiscal
+      properties:
+        estado_fiscal:
+          $ref: '#/components/schemas/EstadoFiscal'
     InventarioCerrado:
       type: object
       description: Datos de inventario.cerrado

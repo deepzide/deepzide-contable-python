@@ -2,7 +2,13 @@
 
 Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). Versiones: [PEP 440](https://peps.python.org/pep-0440/).
 
-## 1.1.0rc3 (sin publicar)
+## 1.1.0rc4 (sin publicar)
+
+Contrato `contable-conector-v1` (`1.1.0-rc.4`). Compatible con 1.1.0rc3.
+
+- `client.erp_events.send(evento)` (`POST /v1/eventos-erp`, tipos `EventoEntrada`, `EventoRecibido`): informa un hecho del ERP que no tiene endpoint propio, con el `id` del evento como clave de idempotencia. Devuelve `ErpEventResult` (`evento`, `status`, `created`). Hoy el servicio procesa `comprobante.estado_fiscal` (`datos`: `ComprobanteEstadoFiscal`); los demás tipos responden `ValidationError` con `codigo` `TIPO_NO_SOPORTADO` hasta su fase.
+
+## 1.1.0rc3 (8/12/2026)
 
 Contrato `contable-conector-v1` (`1.1.0-rc.3`). Compatible con 1.1.0rc2.
 
