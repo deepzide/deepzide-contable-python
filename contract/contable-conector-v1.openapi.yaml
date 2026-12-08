@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: DeepZide Contable, Conector SDK
-  version: 1.1.0-rc.1
+  version: 1.1.0-rc.2
   summary: Contrato entre el módulo contable DeepZide y cualquier ERP.
   description: 'Contrato único entre el Servicio de Contabilidad DeepZide y cualquier ERP (Uruframe, Viventi, ERPs
     externos).
@@ -83,7 +83,12 @@ paths:
 
         Si el mismo origen (sistema + id_externo) envía una version_externa mayor y el documento todavía no está
         registrado, la nueva versión reemplaza a la capturada. Si ya está registrado, se responde 409 con codigo
-        DOCUMENTO_REGISTRADO: hay que usar /correcciones o una nota de crédito o débito.'
+        DOCUMENTO_REGISTRADO: hay que usar /correcciones o una nota de crédito o débito.
+
+        Una unidad_externa sin mapear no rechaza el documento: entra observado (evento documento.observado) y espera
+        a que un contador mapee el local o lo rechace; al mapearlo sigue solo. Si la organización eligió rechazar los
+        locales nuevos, responde 422 con codigo UNIDAD_NO_MAPEADA; un local que el contador rechazó responde 422 con
+        codigo UNIDAD_RECHAZADA hasta que se mapee (PUT /v1/mapeos/unidades).'
       parameters:
       - $ref: '#/components/parameters/RazonSocial'
       - $ref: '#/components/parameters/IdempotencyKey'
@@ -2101,7 +2106,8 @@ components:
               description: Factura que corrige una nota
         unidad_externa:
           type: string
-          description: Local del ERP al que pertenece el documento
+          description: Local del ERP al que pertenece el documento. Si todavía no está mapeado, el documento espera
+            observado a que un contador lo mapee.
         origen:
           allOf:
           - $ref: '#/components/schemas/Referencia'
@@ -2870,6 +2876,12 @@ components:
         pais:
           type: string
           description: ISO 3166; por defecto UY
+        email:
+          type: string
+          format: email
+          maxLength: 254
+          description: Correo del receptor. El proveedor de facturación le envía el PDF del comprobante una vez
+            emitido (además de los correos que ya tenga registrados para ese cliente).
     LineaEmision:
       type: object
       description: precio_unitario e impuesto_codigo son obligatorios salvo en un e-Remito (181), que no lleva montos.

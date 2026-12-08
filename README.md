@@ -134,6 +134,7 @@ result = client.emissions.create(
             "nombre": "Cliente S.A.",
             "direccion": "Av. Italia 1234",  # una empresa (RUT): dirección y ciudad obligatorias
             "ciudad": "Montevideo",
+            "email": "pagos@cliente.com.uy",  # opcional: el proveedor le envía el PDF
         },
         "lineas": [
             {

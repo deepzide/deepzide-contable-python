@@ -259,6 +259,8 @@ class Receptor(TypedDict):
     ciudad: NotRequired[str]
     departamento: NotRequired[str]
     pais: NotRequired[str]
+    #: The provider sends the voucher's PDF there once issued.
+    email: NotRequired[str]
 
 
 class LineaEmision(TypedDict):

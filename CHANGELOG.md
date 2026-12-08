@@ -2,7 +2,13 @@
 
 Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). Versiones: [PEP 440](https://peps.python.org/pep-0440/).
 
-## 1.1.0rc1 (sin publicar)
+## 1.1.0rc2 (sin publicar)
+
+Contrato `contable-conector-v1` (`1.1.0-rc.2`). Compatible con 1.1.0rc1.
+
+- `Receptor.email` (opcional) en `client.emissions.create(...)`: el proveedor de facturación le envía el PDF del comprobante al receptor una vez emitido.
+
+## 1.1.0rc1 (8/12/2026)
 
 Contrato `contable-conector-v1` (`1.1.0-rc.1`). Todo es compatible con 1.0.0rc1.
 
