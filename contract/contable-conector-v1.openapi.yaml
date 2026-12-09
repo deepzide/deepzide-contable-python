@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: DeepZide Contable, Conector SDK
-  version: 1.1.0-rc.6
+  version: 1.1.0-rc.7
   summary: Contrato entre el módulo contable DeepZide y cualquier ERP.
   description: 'Contrato único entre el Servicio de Contabilidad DeepZide y cualquier ERP (Uruframe, Viventi, ERPs
     externos).
@@ -1192,6 +1192,87 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/LecturaGastos'
+        '422':
+          $ref: '#/components/responses/Invalido'
+        '401':
+          $ref: '#/components/responses/NoAutenticado'
+        '403':
+          $ref: '#/components/responses/SinPermiso'
+        '429':
+          $ref: '#/components/responses/DemasiadasPeticiones'
+      x-fase: 1
+      security:
+      - sso:
+        - contable.lectura.leer
+  /v1/lectura/mes:
+    get:
+      tags:
+      - Lectura
+      operationId: leerEstadoMes
+      summary: Cómo está la contabilidad de un mes, para la tarjeta del tablero
+      description: El período, los comprobantes del mes por fecha de emisión y la liquidación de cada retención.
+      parameters:
+      - $ref: '#/components/parameters/RazonSocial'
+      - name: anio
+        in: query
+        required: true
+        schema:
+          type: integer
+          minimum: 2000
+          maximum: 2100
+      - name: mes
+        in: query
+        required: true
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 12
+      responses:
+        '200':
+          description: El estado del mes
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LecturaMes'
+        '422':
+          $ref: '#/components/responses/Invalido'
+        '401':
+          $ref: '#/components/responses/NoAutenticado'
+        '403':
+          $ref: '#/components/responses/SinPermiso'
+        '429':
+          $ref: '#/components/responses/DemasiadasPeticiones'
+      x-fase: 1
+      security:
+      - sso:
+        - contable.lectura.leer
+  /v1/lectura/tesoreria:
+    get:
+      tags:
+      - Lectura
+      operationId: leerCobrosPagos
+      summary: Lo cobrado y lo pagado cada mes de un rango (como máximo 24 meses)
+      parameters:
+      - $ref: '#/components/parameters/RazonSocial'
+      - name: desde
+        in: query
+        required: true
+        schema:
+          type: string
+          format: date
+      - name: hasta
+        in: query
+        required: true
+        schema:
+          type: string
+          format: date
+      responses:
+        '200':
+          description: Cada mes del rango, los que no tienen movimientos en cero
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LecturaTesoreria'
         '422':
           $ref: '#/components/responses/Invalido'
         '401':
@@ -3476,6 +3557,91 @@ components:
         periodo_cerrado:
           type: boolean
           description: false si algún mes del rango todavía puede cambiar
+    LecturaMes:
+      type: object
+      required:
+      - anio
+      - mes
+      - moneda
+      - periodo_cerrado
+      - comprobantes
+      - retenciones
+      properties:
+        anio:
+          type: integer
+        mes:
+          type: integer
+        moneda:
+          type: string
+          description: La moneda funcional de la razón social
+        periodo_cerrado:
+          type: boolean
+        comprobantes:
+          type: object
+          description: Los comprobantes con fecha de emisión en el mes
+          required:
+          - por_registrar
+          - observados
+          - registrados
+          properties:
+            por_registrar:
+              type: integer
+              description: Capturados o esperando aprobación
+            observados:
+              type: integer
+            registrados:
+              type: integer
+        retenciones:
+          type: array
+          description: Cada impuesto retenido del mes y su liquidación
+          items:
+            type: object
+            required:
+            - impuesto
+            - estado
+            - importe
+            properties:
+              impuesto:
+                type: string
+                example: IRAE
+              estado:
+                type: string
+                enum:
+                - pendiente
+                - declarada
+                - pagada
+                description: pendiente es que todavía no se declaró
+              importe:
+                $ref: '#/components/schemas/Monto'
+    LecturaTesoreria:
+      type: object
+      required:
+      - moneda
+      - meses
+      properties:
+        moneda:
+          type: string
+          description: La moneda funcional de la razón social
+        meses:
+          type: array
+          items:
+            type: object
+            required:
+            - anio
+            - mes
+            - cobrado
+            - pagado
+            properties:
+              anio:
+                type: integer
+              mes:
+                type: integer
+              cobrado:
+                $ref: '#/components/schemas/Monto'
+              pagado:
+                allOf:
+                - $ref: '#/components/schemas/Monto'
+                description: Lo que los pagos cancelaron de las facturas, con las retenciones
     LecturaGastos:
       type: object
       properties:

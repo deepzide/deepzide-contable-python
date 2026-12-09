@@ -2,9 +2,12 @@
 
 Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). Versiones: [PEP 440](https://peps.python.org/pep-0440/).
 
-## 1.1.0rc6 (sin publicar)
+## 1.1.0rc7 (sin publicar)
 
-Contrato `contable-conector-v1` (`1.1.0-rc.6`). Compatible con 1.1.0rc5.
+Contrato `contable-conector-v1` (`1.1.0-rc.7`). Compatible con 1.1.0rc5. Incluye lo del contrato `1.1.0-rc.6`, que no se publicó por separado.
+
+- `client.reading.month(anio, mes)` (`GET /v1/lectura/mes`, tipo `LecturaMes`): cómo está la contabilidad de un mes. Trae si el período está cerrado, los comprobantes del mes (por registrar, observados y registrados) y cada retención con su liquidación (`pendiente`, `declarada` o `pagada`).
+- `client.reading.cash(desde, hasta)` (`GET /v1/lectura/tesoreria`, tipo `LecturaTesoreria`): lo cobrado y lo pagado en cada mes del rango, de hasta 24 meses, en la moneda funcional.
 
 - `client.treasury.open_items(...)` (`GET /v1/partidas-abiertas`, scope `contable.tesoreria.leer`, tipo `PartidaAbierta`): lo que los terceros todavía deben o se les debe según el contable, página tras página. Filtra por `lado` (`cobrar`, `pagar`), `tercero_id_externo` (el id del tercero en el sistema que consulta) e `id_fiscal`. El dinero a cuenta no aparece.
 - `centro_costo_codigo` (opcional) en `EmisionEntrada` y `LineaEmision`: cuando la DGI acepta el CFE, cada línea de la venta queda en ese centro de costo (el de la línea, si no el de la emisión, si no el del mapeo de `unidad_externa`). Un código desconocido o inactivo responde `ValidationError`.

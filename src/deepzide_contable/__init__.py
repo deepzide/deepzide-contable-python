@@ -8,7 +8,7 @@
 Standard library only. See the README for the full guide.
 """
 
-__version__ = "1.1.0rc6"
+__version__ = "1.1.0rc7"
 
 from deepzide_contable.client import (  # __version__ first: the client reads it
     ApiResponse,

@@ -199,6 +199,21 @@ def test_lists_walk_every_cursor_page(client: ConnectorClient, transport: FakeTr
     assert urllib.parse.parse_qs(urllib.parse.urlsplit(second.url).query)["cursor"] == ["cD0yMDI2="]
 
 
+def test_the_month_and_cash_readings(client: ConnectorClient, transport: FakeTransport) -> None:
+    transport.responses += [
+        reply(200, {"anio": 2026, "mes": 11, "periodo_cerrado": False, "retenciones": []}),
+        reply(200, {"moneda": "UYU", "meses": [{"anio": 2026, "mes": 11, "cobrado": "300.00", "pagado": "0.00"}]}),
+    ]
+
+    month = client.reading.month(2026, 11)
+    cash = client.reading.cash(dt.date(2026, 11, 1), "2026-11-30")
+
+    first, second = transport.api
+    assert (month["periodo_cerrado"], cash["meses"][0]["cobrado"]) == (False, "300.00")
+    assert first.url == f"{BASE}/v1/lectura/mes?anio=2026&mes=11"
+    assert second.url == f"{BASE}/v1/lectura/tesoreria?desde=2026-11-01&hasta=2026-11-30"
+
+
 def test_open_items_filter_by_side_and_counterparty(client: ConnectorClient, transport: FakeTransport) -> None:
     transport.responses += [
         reply(200, {"datos": [{"id": "p-1", "saldo": "1220.00", "documento_id": "d-1"}], "siguiente": None})

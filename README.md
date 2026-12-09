@@ -207,6 +207,17 @@ gastos["desvios"]  # compras del rango fuera del rango habitual del proveedor
 gastos["lineas"]  # [{"rubro", "cuenta_codigo", "cuenta_nombre", "centro_costo_id", "importe"}]
 ```
 
+El estado de un mes y lo cobrado y pagado en cada mes, para la tarjeta del tablero:
+
+```python
+mes = client.reading.month(2026, 11)
+mes["periodo_cerrado"], mes["comprobantes"]["por_registrar"], mes["comprobantes"]["observados"]
+mes["retenciones"]  # [{"impuesto", "estado": "pendiente" | "declarada" | "pagada", "importe"}]
+
+caja = client.reading.cash(dt.date(2026, 1, 1), dt.date(2026, 12, 31))  # como máximo 24 meses
+caja["meses"]  # [{"anio", "mes", "cobrado", "pagado"}], los meses sin movimientos en cero
+```
+
 `comparar_con` acepta `periodo_anterior`, `anio_anterior` o `presupuesto` (este último devuelve `comparacion` en `None` mientras el servicio no guarde presupuestos).
 
 ### Partidas abiertas

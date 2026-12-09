@@ -433,6 +433,49 @@ class LineaGasto(TypedDict):
     importe: str
 
 
+class ComprobantesMes(TypedDict):
+    """The month's documents by issue date."""
+
+    #: Captured or waiting for approval.
+    por_registrar: int
+    observados: int
+    registrados: int
+
+
+class RetencionMes(TypedDict):
+    """A tax withheld in the month and its return: ``pendiente`` is not declared yet."""
+
+    impuesto: str
+    estado: Literal["pendiente", "declarada", "pagada"]
+    importe: str
+
+
+class LecturaMes(TypedDict):
+    """Where the books of a month stand (``GET /v1/lectura/mes``)."""
+
+    anio: int
+    mes: int
+    moneda: str
+    periodo_cerrado: bool
+    comprobantes: ComprobantesMes
+    retenciones: list[RetencionMes]
+
+
+class MesTesoreria(TypedDict):
+    anio: int
+    mes: int
+    cobrado: str
+    #: What the payments settled of the invoices, the withholdings included.
+    pagado: str
+
+
+class LecturaTesoreria(TypedDict):
+    """Collected and paid each month of a range (``GET /v1/lectura/tesoreria``), the empty months at zero."""
+
+    moneda: str
+    meses: list[MesTesoreria]
+
+
 class LecturaGastos(TypedDict):
     """The expenses of a range per account and cost center, and how many purchases were unusual."""
 

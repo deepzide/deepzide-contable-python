@@ -45,7 +45,9 @@ from deepzide_contable.types import (
     EventoEntrada,
     EventoRecibido,
     LecturaGastos,
+    LecturaMes,
     LecturaResultado,
+    LecturaTesoreria,
     MapeoUnidad,
     PartidaAbierta,
     Sobre,
@@ -576,6 +578,20 @@ class Reading(_Resource):
         params = {"desde": desde, "hasta": hasta, "centro_costo_id": centro_costo_id}
         response = self._client.request("GET", "v1/lectura/gastos", params=params, legal_entity_id=legal_entity_id)
         return cast(LecturaGastos, response.data)
+
+    def month(self, anio: int, mes: int, *, legal_entity_id: str | uuid.UUID | None = None) -> LecturaMes:
+        """Where the books of a month stand: its period, its documents and its withholding returns."""
+        params = {"anio": anio, "mes": mes}
+        response = self._client.request("GET", "v1/lectura/mes", params=params, legal_entity_id=legal_entity_id)
+        return cast(LecturaMes, response.data)
+
+    def cash(
+        self, desde: dt.date | str, hasta: dt.date | str, *, legal_entity_id: str | uuid.UUID | None = None
+    ) -> LecturaTesoreria:
+        """Collected and paid each month of the range (at most 24 months), in the functional currency."""
+        params = {"desde": desde, "hasta": hasta}
+        response = self._client.request("GET", "v1/lectura/tesoreria", params=params, legal_entity_id=legal_entity_id)
+        return cast(LecturaTesoreria, response.data)
 
 
 class Treasury(_Resource):
