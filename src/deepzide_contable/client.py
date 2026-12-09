@@ -47,6 +47,7 @@ from deepzide_contable.types import (
     LecturaGastos,
     LecturaResultado,
     MapeoUnidad,
+    PartidaAbierta,
     Sobre,
     Suscripcion,
     Tercero,
@@ -213,6 +214,7 @@ class ConnectorClient:
         self.subscriptions = Subscriptions(self)
         self.emissions = Emissions(self)
         self.reading = Reading(self)
+        self.treasury = Treasury(self)
 
     def for_legal_entity(self, legal_entity_id: str | uuid.UUID) -> ConnectorClient:
         """The same client (and token) with another default legal entity."""
@@ -221,7 +223,7 @@ class ConnectorClient:
         other.legal_entity_id = str(legal_entity_id)
         other.documents, other.counterparties = Documents(other), Counterparties(other)
         other.masters, other.events, other.subscriptions = Masters(other), Events(other), Subscriptions(other)
-        other.emissions, other.reading = Emissions(other), Reading(other)
+        other.emissions, other.reading, other.treasury = Emissions(other), Reading(other), Treasury(other)
         return other
 
     # --- Transport, retries and errors --------------------------------------------------------
@@ -574,6 +576,27 @@ class Reading(_Resource):
         params = {"desde": desde, "hasta": hasta, "centro_costo_id": centro_costo_id}
         response = self._client.request("GET", "v1/lectura/gastos", params=params, legal_entity_id=legal_entity_id)
         return cast(LecturaGastos, response.data)
+
+
+class Treasury(_Resource):
+    """``/v1/partidas-abiertas``: what counterparties still owe or are owed, as the books say.
+
+    Needs the ``contable.tesoreria.leer`` scope.
+    """
+
+    def open_items(
+        self,
+        *,
+        lado: Literal["cobrar", "pagar"] | None = None,
+        tercero_id_externo: str | None = None,
+        id_fiscal: str | None = None,
+        page_size: int = 100,
+        legal_entity_id: str | uuid.UUID | None = None,
+    ) -> Iterator[PartidaAbierta]:
+        """Every charge with a balance, page after page. ``tercero_id_externo``: the counterparty's id in the
+        calling system (replicated with ``counterparties.replicate``); an unknown one lists nothing."""
+        params = {"lado": lado, "tercero_id_externo": tercero_id_externo, "id_fiscal": id_fiscal, "limite": page_size}
+        return self._client.paginate("v1/partidas-abiertas", params, legal_entity_id=legal_entity_id)
 
 
 class Events(_Resource):

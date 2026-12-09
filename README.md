@@ -159,6 +159,7 @@ client.emissions.get(result.emision["id"])["estado"]  # luego "enviada" y "acept
 - **Sin duplicados:** la clave por defecto es `emision:<sistema>:<id_externo>`, y el mismo origen siempre devuelve la primera emisión.
 - **Avisos:** los eventos `cfe.emitido`, `cfe.aceptado`, `cfe.rechazado` y `cfe.fallido` informan cada cambio.
 - **Contabilidad:** una emisión aceptada entra sola a la contabilidad como venta. El ERP no necesita mandar esa factura aparte.
+- **Centro de costo:** `centro_costo_codigo` en la emisión o en cada línea (por ejemplo, el código de la obra). Cuando la DGI acepta el comprobante, cada línea de la venta queda en ese centro. Gana el de la línea, después el de la emisión y por último el del mapeo de `unidad_externa`. Un código desconocido o inactivo responde `ValidationError`. `DocumentoEntrada` y sus líneas aceptan el mismo campo.
 
 **e-Remito** (CFE 181), en cada entrega de mercadería. No lleva montos ni entra a la contabilidad:
 
@@ -207,6 +208,20 @@ gastos["lineas"]  # [{"rubro", "cuenta_codigo", "cuenta_nombre", "centro_costo_i
 ```
 
 `comparar_con` acepta `periodo_anterior`, `anio_anterior` o `presupuesto` (este último devuelve `comparacion` en `None` mientras el servicio no guarde presupuestos).
+
+### Partidas abiertas
+
+Lo que los clientes todavía deben y lo que se les debe a los proveedores, según el contable. Necesita el scope `contable.tesoreria.leer`.
+
+```python
+for partida in client.treasury.open_items(lado="cobrar", tercero_id_externo=str(customer.id)):
+    partida["documento_id"], partida["saldo"], partida["vencimiento"]
+    partida.get("documento")  # {"sistema", "id_externo"} si el documento vino de este sistema
+```
+
+- **Filtros:** `lado` (`cobrar` o `pagar`), `tercero_id_externo` (el id del tercero en este sistema, replicado con `counterparties.replicate`) e `id_fiscal`. Un `tercero_id_externo` que el servicio no conoce no trae nada.
+- **Qué lista:** los cargos con saldo: facturas y notas sin cobrar o pagar del todo, y saldos iniciales. El dinero a cuenta no aparece.
+- **Vencido y antigüedad:** se calculan con `vencimiento`.
 
 ### Informar hechos del ERP
 

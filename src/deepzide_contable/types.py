@@ -83,6 +83,8 @@ class LineaDocumento(TypedDict):
     descuento: NotRequired[Monto]
     impuesto_codigo: NotRequired[str]
     centro_costo_id: NotRequired[str | None]
+    #: An active cost center by its code, instead of ``centro_costo_id`` (an ERP that keeps its centers).
+    centro_costo_codigo: NotRequired[str]
     unidad_externa: NotRequired[str]
     cuenta_sugerida: NotRequired[str]
 
@@ -124,6 +126,8 @@ class DocumentoEntrada(TypedDict):
     vencimientos: NotRequired[list[Vencimiento]]
     referencias: NotRequired[dict[str, Any]]
     unidad_externa: NotRequired[str]
+    #: The cost center of the lines that bring none; it wins over ``unidad_externa``.
+    centro_costo_codigo: NotRequired[str]
     lote: NotRequired[dict[str, Any]]
     liquidacion: NotRequired[dict[str, Any]]
     condicion_pago: NotRequired[CondicionPago]
@@ -338,6 +342,8 @@ class LineaEmision(TypedDict):
     impuesto_codigo: NotRequired[Literal["IVA_BASICO", "IVA_MINIMO", "IVA_EXENTO"]]
     codigo: NotRequired[str]
     unidad: NotRequired[str]
+    #: The sale's line goes to this active cost center when the tax authority accepts the CFE.
+    centro_costo_codigo: NotRequired[str]
 
 
 class ReferenciaComprobante(TypedDict):
@@ -363,7 +369,10 @@ class EmisionEntrada(TypedDict):
     receptor: NotRequired[Receptor | None]
     referencias: NotRequired[list[ReferenciaComprobante]]
     adenda: NotRequired[str]
+    #: Gives the cost center of the lines that bring none (not the e-invoicing account).
     unidad_externa: NotRequired[str]
+    #: The cost center of the lines that bring none; it wins over ``unidad_externa``.
+    centro_costo_codigo: NotRequired[str]
 
 
 class Emision(TypedDict, total=False):
@@ -430,3 +439,21 @@ class LecturaGastos(TypedDict):
     moneda: str
     desvios: int
     lineas: list[LineaGasto]
+
+
+class PartidaAbierta(TypedDict, total=False):
+    """A charge with a balance (``GET /v1/partidas-abiertas``): an invoice or note not fully collected or paid,
+    or an opening balance. ``documento`` and ``tercero`` come only when the calling system knows them."""
+
+    id: str
+    #: ``None`` in an opening balance; the id to apply collections and payments to.
+    documento_id: str | None
+    documento: Referencia
+    lado: Literal["cobrar", "pagar"]
+    tercero: Referencia
+    id_fiscal: str
+    moneda: str
+    importe_original: str
+    saldo: str
+    emision: str
+    vencimiento: str

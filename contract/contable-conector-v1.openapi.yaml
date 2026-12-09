@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: DeepZide Contable, Conector SDK
-  version: 1.1.0-rc.5
+  version: 1.1.0-rc.6
   summary: Contrato entre el módulo contable DeepZide y cualquier ERP.
   description: 'Contrato único entre el Servicio de Contabilidad DeepZide y cualquier ERP (Uruframe, Viventi, ERPs
     externos).
@@ -1599,6 +1599,7 @@ webhooks:
   pago.aplicado:
     post:
       summary: Pago a proveedor aplicado, con neto, retención y e-Resguardo
+      description: Cualquier pago a un proveedor, venga de un lote de pagos, de un registro manual, de un fondo fijo o de una línea del extracto. Trae lo que el pago aplicó a cada documento.
       requestBody:
         content:
           application/json:
@@ -2039,6 +2040,10 @@ components:
           - string
           - 'null'
           format: uuid
+        centro_costo_codigo:
+          type: string
+          maxLength: 63
+          description: Código de un centro de costo activo de la razón social, en lugar de centro_costo_id (solo en la entrada)
         unidad_externa:
           type: string
           description: Local o sucursal del ERP, se traduce por el mapeo
@@ -2161,6 +2166,10 @@ components:
             documento_asociado:
               $ref: '#/components/schemas/Referencia'
               description: Factura que corrige una nota
+        centro_costo_codigo:
+          type: string
+          maxLength: 63
+          description: Código de un centro de costo activo de la razón social, para las líneas que no traen centro (solo en la entrada)
         unidad_externa:
           type: string
           description: Local del ERP al que pertenece el documento. Si todavía no está mapeado, el documento espera
@@ -2479,25 +2488,42 @@ components:
             $ref: '#/components/schemas/Referencia'
     PartidaAbierta:
       type: object
+      description: Un cargo con saldo (factura, nota u saldo inicial). El dinero a cuenta no se lista.
       properties:
         id:
           type: string
           format: uuid
+        documento_id:
+          type:
+          - string
+          - 'null'
+          format: uuid
+          description: El documento en el contable (null en un saldo inicial); se usa en las aplicaciones de cobros y pagos
         documento:
-          $ref: '#/components/schemas/Referencia'
+          allOf:
+          - $ref: '#/components/schemas/Referencia'
+          description: Solo si el documento vino del sistema que consulta
         lado:
           type: string
           enum:
           - cobrar
           - pagar
         tercero:
-          $ref: '#/components/schemas/Referencia'
+          allOf:
+          - $ref: '#/components/schemas/Referencia'
+          description: Solo si el sistema que consulta replicó el tercero
+        id_fiscal:
+          type: string
+          description: RUT o documento del tercero
         moneda:
           type: string
         importe_original:
           $ref: '#/components/schemas/Monto'
         saldo:
           $ref: '#/components/schemas/Monto'
+        emision:
+          type: string
+          format: date
         vencimiento:
           type: string
           format: date
@@ -3006,6 +3032,10 @@ components:
         unidad:
           type: string
           maxLength: 4
+        centro_costo_codigo:
+          type: string
+          maxLength: 63
+          description: Código de un centro de costo activo de la razón social. Pasa a la línea de la venta cuando la DGI acepta el comprobante; sin él, la línea toma el de la emisión
     EmisionEntrada:
       type: object
       required:
@@ -3088,7 +3118,11 @@ components:
           maxLength: 1000
         unidad_externa:
           type: string
-          description: El local del ERP (por su mapeo); si tiene cuenta propia de facturación, se usa esa
+          description: El local del ERP (por su mapeo); da el centro de costo de las líneas que no traen el suyo
+        centro_costo_codigo:
+          type: string
+          maxLength: 63
+          description: Código de un centro de costo activo de la razón social, para todas las líneas que no traen el suyo; tiene prioridad sobre el de unidad_externa
         origen:
           $ref: '#/components/schemas/Referencia'
     Emision:

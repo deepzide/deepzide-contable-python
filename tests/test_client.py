@@ -199,6 +199,23 @@ def test_lists_walk_every_cursor_page(client: ConnectorClient, transport: FakeTr
     assert urllib.parse.parse_qs(urllib.parse.urlsplit(second.url).query)["cursor"] == ["cD0yMDI2="]
 
 
+def test_open_items_filter_by_side_and_counterparty(client: ConnectorClient, transport: FakeTransport) -> None:
+    transport.responses += [
+        reply(200, {"datos": [{"id": "p-1", "saldo": "1220.00", "documento_id": "d-1"}], "siguiente": None})
+    ]
+
+    found = list(client.treasury.open_items(lado="cobrar", tercero_id_externo="CLI-5"))
+
+    [request] = transport.api
+    assert [item["saldo"] for item in found] == ["1220.00"]
+    assert urllib.parse.urlsplit(request.url).path.endswith("/v1/partidas-abiertas")
+    assert urllib.parse.parse_qs(urllib.parse.urlsplit(request.url).query) == {
+        "lado": ["cobrar"],
+        "tercero_id_externo": ["CLI-5"],
+        "limite": ["100"],
+    }
+
+
 def test_find_by_external_id_answers_none_when_absent(client: ConnectorClient, transport: FakeTransport) -> None:
     transport.responses += [reply(404, {"codigo": "NO_ENCONTRADO"}), reply(200, {"id": "d-1"}), reply(500)]
     client.max_retries = 0

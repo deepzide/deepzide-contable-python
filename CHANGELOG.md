@@ -2,7 +2,16 @@
 
 Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). Versiones: [PEP 440](https://peps.python.org/pep-0440/).
 
-## 1.1.0rc5 (sin publicar)
+## 1.1.0rc6 (sin publicar)
+
+Contrato `contable-conector-v1` (`1.1.0-rc.6`). Compatible con 1.1.0rc5.
+
+- `client.treasury.open_items(...)` (`GET /v1/partidas-abiertas`, scope `contable.tesoreria.leer`, tipo `PartidaAbierta`): lo que los terceros todavía deben o se les debe según el contable, página tras página. Filtra por `lado` (`cobrar`, `pagar`), `tercero_id_externo` (el id del tercero en el sistema que consulta) e `id_fiscal`. El dinero a cuenta no aparece.
+- `centro_costo_codigo` (opcional) en `EmisionEntrada` y `LineaEmision`: cuando la DGI acepta el CFE, cada línea de la venta queda en ese centro de costo (el de la línea, si no el de la emisión, si no el del mapeo de `unidad_externa`). Un código desconocido o inactivo responde `ValidationError`.
+- `centro_costo_codigo` (opcional) también en `DocumentoEntrada` y `LineaDocumento`, en lugar de `centro_costo_id`.
+- El servicio envía `pago.aplicado` con cualquier pago a un proveedor, no solo con los lotes de pagos.
+
+## 1.1.0rc5 (9/12/2026)
 
 Contrato `contable-conector-v1` (`1.1.0-rc.5`). Compatible con 1.1.0rc4.
 
