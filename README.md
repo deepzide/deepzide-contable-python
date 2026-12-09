@@ -239,21 +239,30 @@ for partida in client.treasury.open_items(lado="cobrar", tercero_id_externo=str(
 Los cobros que hizo el ERP entran al contable sin copiarlos a mano. Necesita el scope `contable.tesoreria.escribir` (y `contable.tesoreria.leer` para consultarlos). Antes, mapee cada caja o banco del ERP a una cuenta de tesorería del contable:
 
 ```python
-client.masters.map_treasury([
-    {"sistema": "uruframe", "cuenta_tesoreria": "caja-planta", "razon_social_id": legal_entity_id, "cuenta_tesoreria_id": treasury_id},
-])
+client.masters.map_treasury(
+    [
+        {
+            "sistema": "uruframe",
+            "cuenta_tesoreria": "caja-planta",
+            "razon_social_id": legal_entity_id,
+            "cuenta_tesoreria_id": treasury_id,
+        },
+    ]
+)
 
-resultado = client.treasury.collect({
-    "fecha": dt.date(2026, 11, 20),
-    "tercero": {"sistema": "uruframe", "id_externo": str(customer.id)},
-    "medio": "transferencia",
-    "cuenta_tesoreria": "caja-planta",
-    "moneda": "UYU",
-    "importe": Decimal("1100.00"),  # lo que entró
-    "origen": {"sistema": "uruframe", "id_externo": "CP-1"},
-    "aplicaciones": [{"documento": {"sistema": "uruframe", "id_externo": "FV-981"}, "importe": Decimal("1220.00")}],
-    "retenciones_aplicadas": [{"impuesto": "IVA", "importe": Decimal("120.00")}],  # lo que retuvo el cliente
-})
+resultado = client.treasury.collect(
+    {
+        "fecha": dt.date(2026, 11, 20),
+        "tercero": {"sistema": "uruframe", "id_externo": str(customer.id)},
+        "medio": "transferencia",
+        "cuenta_tesoreria": "caja-planta",
+        "moneda": "UYU",
+        "importe": Decimal("1100.00"),  # lo que entró
+        "origen": {"sistema": "uruframe", "id_externo": "CP-1"},
+        "aplicaciones": [{"documento": {"sistema": "uruframe", "id_externo": "FV-981"}, "importe": Decimal("1220.00")}],
+        "retenciones_aplicadas": [{"impuesto": "IVA", "importe": Decimal("120.00")}],  # lo que retuvo el cliente
+    }
+)
 resultado.created  # False si el contable ya lo tenía desde el banco: resultado.resultado["resultado"] == "conciliado"
 resultado.resultado["pendientes"]  # aplicaciones a comprobantes que el contable todavía no registró
 
