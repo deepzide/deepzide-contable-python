@@ -8,7 +8,7 @@
 Standard library only. See the README for the full guide.
 """
 
-__version__ = "1.1.0rc7"
+__version__ = "1.1.0rc8"
 
 from deepzide_contable.client import (  # __version__ first: the client reads it
     ApiResponse,
@@ -19,6 +19,7 @@ from deepzide_contable.client import (  # __version__ first: the client reads it
     ErpEventResult,
     EventPage,
     ReplicaResult,
+    TreasuryResult,
     stable_key,
 )
 from deepzide_contable.errors import (
@@ -57,6 +58,7 @@ __all__ = [
     "ServerError",
     "Transport",
     "TransportError",
+    "TreasuryResult",
     "UrllibTransport",
     "ValidationError",
     "WebhookVerificationError",

@@ -231,6 +231,66 @@ def test_open_items_filter_by_side_and_counterparty(client: ConnectorClient, tra
     }
 
 
+def test_collections_and_refunds_go_with_their_origin_as_key(client: ConnectorClient, transport: FakeTransport) -> None:
+    result = {"id": "r-1", "resultado": "creado", "saldo_a_cuenta": "0.00", "pendientes": []}
+    transport.responses += [
+        reply(201, result),
+        reply(200, {**result, "resultado": "conciliado"}),
+        reply(201, {**result, "id": "r-2"}),
+        reply(200, result),
+        reply(200, {**result, "anulado": True}),
+        reply(200, [{"cuenta_tesoreria": "caja-planta"}]),
+    ]
+    movement = {
+        "fecha": dt.date(2026, 11, 20),
+        "tercero": {"sistema": "uruframe", "id_externo": "CLI-5"},
+        "medio": "efectivo",
+        "cuenta_tesoreria": "caja-planta",
+        "moneda": "UYU",
+        "importe": Decimal("1100.00"),
+        "origen": {"sistema": "uruframe", "id_externo": "CP/1"},
+        "aplicaciones": [{"documento": {"sistema": "uruframe", "id_externo": "FV-981"}, "importe": Decimal("1220")}],
+        "retenciones_aplicadas": [{"impuesto": "IVA", "importe": Decimal("120.00")}],
+    }
+
+    created = client.treasury.collect(movement)  # type: ignore[arg-type]
+    linked = client.treasury.collect(movement, idempotency_key="other")  # type: ignore[arg-type]
+    refunded = client.treasury.refund({**movement, "origen": {"sistema": "uruframe", "id_externo": "DEV-1"}})  # type: ignore[typeddict-item]
+    found = client.treasury.collection("uruframe", "CP/1")
+    cancelled = client.treasury.cancel_collection("uruframe", "CP/1", fecha=dt.date(2026, 11, 25))
+    client.masters.map_treasury(
+        [
+            {
+                "sistema": "uruframe",
+                "cuenta_tesoreria": "caja-planta",
+                "razon_social_id": ENTITY,
+                "cuenta_tesoreria_id": "t-1",
+            }
+        ]
+    )
+
+    collect, link, refund, read, cancel, mapping = transport.api
+    assert (collect.method, collect.url) == ("POST", f"{BASE}/v1/cobros")
+    assert collect.headers["Idempotency-Key"] == "cobro:uruframe:CP/1"
+    assert collect.json()["importe"] == "1100.00"
+    assert collect.json()["fecha"] == "2026-11-20"
+    assert (created.created, linked.created, linked.resultado["resultado"]) == (True, False, "conciliado")
+    assert link.headers["Idempotency-Key"] == "other"
+    assert (refund.url, refund.json()["devolucion"]) == (f"{BASE}/v1/pagos", True)
+    assert refund.headers["Idempotency-Key"] == "pago:uruframe:DEV-1"
+    assert refunded.resultado["id"] == "r-2"
+    assert (read.method, read.url) == ("GET", f"{BASE}/v1/cobros/uruframe/CP%2F1")
+    assert found["saldo_a_cuenta"] == "0.00"
+    assert (cancel.url, cancel.json()) == (f"{BASE}/v1/cobros/uruframe/CP%2F1/anular", {"fecha": "2026-11-25"})
+    assert cancel.headers["Idempotency-Key"]
+    assert cancelled["anulado"] is True
+    assert (mapping.method, mapping.url, "DZ-Razon-Social" in mapping.headers) == (
+        "PUT",
+        f"{BASE}/v1/mapeos/tesoreria",
+        False,
+    )
+
+
 def test_find_by_external_id_answers_none_when_absent(client: ConnectorClient, transport: FakeTransport) -> None:
     transport.responses += [reply(404, {"codigo": "NO_ENCONTRADO"}), reply(200, {"id": "d-1"}), reply(500)]
     client.max_retries = 0

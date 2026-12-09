@@ -484,6 +484,77 @@ class LecturaGastos(TypedDict):
     lineas: list[LineaGasto]
 
 
+class MapeoTesoreria(TypedDict):
+    """A cash desk, bank or card account of the connected system assigned to a treasury account of the books."""
+
+    sistema: str
+    cuenta_tesoreria: str
+    razon_social_id: str
+    cuenta_tesoreria_id: str
+
+
+class Aplicacion(TypedDict):
+    """Part of a collection or refund for one document: by the service's ``documento_id`` or the system's
+    ``documento`` (one of the two)."""
+
+    importe: Monto
+    documento_id: NotRequired[str]
+    documento: NotRequired[Referencia]
+
+
+class RetencionAplicada(TypedDict):
+    """What the customer withheld from a collection (for example ``IVA``)."""
+
+    impuesto: str
+    importe: Monto
+
+
+class Cheque(TypedDict, total=False):
+    banco: str
+    numero: str
+    fecha_pago: Fecha
+
+
+class MovimientoTesoreriaEntrada(TypedDict):
+    """``POST /v1/cobros`` and ``/v1/pagos``: money the connected system collected or gave back.
+
+    ``importe`` is the money that moved; the documents are settled for it plus ``retenciones_aplicadas``.
+    ``cuenta_tesoreria`` must be mapped first (``client.masters.map_treasury``).
+    """
+
+    fecha: Fecha
+    tercero: Referencia
+    medio: Literal["efectivo", "transferencia", "cheque", "cheque_diferido", "tarjeta", "pasarela", "otro"]
+    moneda: str
+    importe: Monto
+    origen: Referencia
+    cuenta_tesoreria: NotRequired[str]
+    tipo_cambio: NotRequired[str]
+    cheque: NotRequired[Cheque]
+    aplicaciones: NotRequired[list[Aplicacion]]
+    unidad_externa: NotRequired[str]
+    retenciones_aplicadas: NotRequired[list[RetencionAplicada]]
+    devolucion: NotRequired[bool]
+
+
+class ResultadoTesoreria(TypedDict, total=False):
+    """A collection or refund as the books have it: what it applied, what waits for a document, what is left."""
+
+    id: str
+    resultado: Literal["creado", "conciliado", "en_aprobacion"]
+    importe_bruto: str
+    retenciones: list[dict[str, Any]]
+    importe_neto: str
+    aplicaciones: list[Aplicacion]
+    #: Parts waiting for a document the books do not have yet; applied when it is posted.
+    pendientes: list[Aplicacion]
+    saldo_a_cuenta: str
+    origenes: list[Referencia]
+    #: The books had similar movements: a person checks it was not registered twice.
+    revisar: bool
+    anulado: bool
+
+
 class PartidaAbierta(TypedDict, total=False):
     """A charge with a balance (``GET /v1/partidas-abiertas``): an invoice or note not fully collected or paid,
     or an opening balance. ``documento`` and ``tercero`` come only when the calling system knows them."""

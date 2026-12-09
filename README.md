@@ -234,6 +234,40 @@ for partida in client.treasury.open_items(lado="cobrar", tercero_id_externo=str(
 - **Qué lista:** los cargos con saldo: facturas y notas sin cobrar o pagar del todo, y saldos iniciales. El dinero a cuenta no aparece.
 - **Vencido y antigüedad:** se calculan con `vencimiento`.
 
+### Cobros y devoluciones
+
+Los cobros que hizo el ERP entran al contable sin copiarlos a mano. Necesita el scope `contable.tesoreria.escribir` (y `contable.tesoreria.leer` para consultarlos). Antes, mapee cada caja o banco del ERP a una cuenta de tesorería del contable:
+
+```python
+client.masters.map_treasury([
+    {"sistema": "uruframe", "cuenta_tesoreria": "caja-planta", "razon_social_id": legal_entity_id, "cuenta_tesoreria_id": treasury_id},
+])
+
+resultado = client.treasury.collect({
+    "fecha": dt.date(2026, 11, 20),
+    "tercero": {"sistema": "uruframe", "id_externo": str(customer.id)},
+    "medio": "transferencia",
+    "cuenta_tesoreria": "caja-planta",
+    "moneda": "UYU",
+    "importe": Decimal("1100.00"),  # lo que entró
+    "origen": {"sistema": "uruframe", "id_externo": "CP-1"},
+    "aplicaciones": [{"documento": {"sistema": "uruframe", "id_externo": "FV-981"}, "importe": Decimal("1220.00")}],
+    "retenciones_aplicadas": [{"impuesto": "IVA", "importe": Decimal("120.00")}],  # lo que retuvo el cliente
+})
+resultado.created  # False si el contable ya lo tenía desde el banco: resultado.resultado["resultado"] == "conciliado"
+resultado.resultado["pendientes"]  # aplicaciones a comprobantes que el contable todavía no registró
+
+client.treasury.refund({...})  # devolución a un cliente: notas de crédito, luego su dinero a cuenta
+client.treasury.collection("uruframe", "CP-1")  # cómo está ahora
+client.treasury.cancel_collection("uruframe", "CP-1")  # asiento de reverso
+```
+
+- **Clave de idempotencia:** `cobro:<sistema>:<id_externo>` (`pago:` en devoluciones). Enviar el mismo origen otra vez devuelve el primer resultado.
+- **El primero que registra:** si el contador ya lo registró desde el extracto (mismo tercero, importe, moneda y cuenta, a ±3 días hábiles), se vincula en vez de duplicarse.
+- **Una seña antes de su factura** queda en `pendientes` y se aplica sola cuando la factura se registra.
+- **Errores:** `ValidationError` con `CUENTA_TESORERIA_NO_MAPEADA` o `TERCERO_NO_REPLICADO`; `ConflictError` con `COBRO_CONCILIADO` al anular algo que el banco ya concilió.
+- Los pagos a proveedores se hacen en el contable: `POST /v1/pagos` solo acepta devoluciones.
+
 ### Informar hechos del ERP
 
 Lo que no tiene endpoint propio (inventario, cajas, socios, sueldos, importaciones, unidades y estado fiscal) va por `client.erp_events.send`. El `id` del evento es la clave de idempotencia: reenviarlo es seguro.

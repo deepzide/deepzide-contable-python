@@ -2,6 +2,15 @@
 
 Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). Versiones: [PEP 440](https://peps.python.org/pep-0440/).
 
+## 1.1.0rc8 (sin publicar)
+
+Contrato `contable-conector-v1` (`1.1.0-rc.8`). Compatible con 1.1.0rc7.
+
+- `client.treasury.collect(movimiento)` (`POST /v1/cobros`, scope `contable.tesoreria.escribir`): registra un cobro del ERP, o lo vincula al que el contable ya tenía desde el banco (`conciliado`). Devuelve `TreasuryResult` (`resultado`, `status`, `created`). Tipos `MovimientoTesoreriaEntrada`, `Aplicacion`, `RetencionAplicada`, `Cheque` y `ResultadoTesoreria` (con `pendientes`, `revisar` y `anulado`).
+- `client.treasury.refund(movimiento)` (`POST /v1/pagos` con `devolucion`): una devolución a un cliente.
+- `client.treasury.collection(...)`, `refund_status(...)`, `cancel_collection(...)` y `cancel_refund(...)`: leer y anular por origen.
+- `client.masters.map_treasury(mapeos)` (`PUT /v1/mapeos/tesoreria`, tipo `MapeoTesoreria`): cada caja o banco del ERP a una cuenta de tesorería del contable.
+
 ## 1.1.0rc7 (sin publicar)
 
 Contrato `contable-conector-v1` (`1.1.0-rc.7`). Compatible con 1.1.0rc5. Incluye lo del contrato `1.1.0-rc.6`, que no se publicó por separado.
