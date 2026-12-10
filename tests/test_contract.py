@@ -54,6 +54,12 @@ def contract() -> dict[str, Any]:
         (types.MovimientoTesoreriaEntrada, "MovimientoTesoreriaEntrada"),
         (types.ResultadoTesoreria, "ResultadoTesoreria"),
         (types.Aplicacion, "Aplicacion"),
+        (types.OrdenCompra, "OrdenCompra"),
+        (types.Remito, "Remito"),
+        (types.ConciliacionOrdenCompra, "ConciliacionOrdenCompra"),
+        (types.ResultadoRemito, "ResultadoRemito"),
+        (types.InventarioCerrado, "InventarioCerrado"),
+        (types.EventoImportacion, "EventoImportacion"),
     ],
 )
 def test_each_type_matches_its_schema(contract: dict[str, Any], typed: Any, schema: str) -> None:
@@ -63,6 +69,25 @@ def test_each_type_matches_its_schema(contract: dict[str, Any], typed: Any, sche
 
     assert set(typed.__annotations__) <= properties, f"{schema}: fields the contract does not define"
     assert required <= set(typed.__required_keys__), f"{schema}: required in the contract, optional in the SDK"
+
+
+@pytest.mark.parametrize(
+    ("typed", "schema", "field"),
+    [
+        (types.IvaMes, "LecturaMes", "iva"),
+        (types.LineaOrdenCompra, "OrdenCompra", "lineas"),
+        (types.LineaRemito, "Remito", "lineas"),
+        (types.DocumentoConciliado, "ConciliacionOrdenCompra", "documentos"),
+        (types.Merma, "InventarioCerrado", "mermas"),
+        (types.CostoFinal, "EventoImportacion", "costo_final"),
+    ],
+)
+def test_each_nested_type_matches_its_field(contract: dict[str, Any], typed: Any, schema: str, field: str) -> None:
+    definition = contract["components"]["schemas"][schema]["properties"][field]
+    definition = definition.get("items", definition)
+
+    assert set(typed.__annotations__) <= set(definition.get("properties", {})), f"{schema}.{field}"
+    assert set(definition.get("required", [])) <= set(typed.__required_keys__), f"{schema}.{field}"
 
 
 def test_the_document_totals_follow_the_contract(contract: dict[str, Any]) -> None:

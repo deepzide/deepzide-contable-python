@@ -163,6 +163,8 @@ class Documento(TypedDict, total=False):
     ajustado: bool
     creado: str
     modificado: str
+    #: A stable link to the document in the accountant's web app (contract 1.1.0-rc.10); ``None`` without one.
+    enlace: str | None
 
 
 class LineaCorreccion(TypedDict):
@@ -319,6 +321,136 @@ class UnidadErp(TypedDict, total=False):
     centro_costo_codigo: str | None
 
 
+class Merma(TypedDict):
+    #: How the system names it: ``vencimiento``, ``rotura``…
+    tipo: str
+    importe: Monto
+
+
+class InventarioCerrado(TypedDict):
+    """``datos`` of ``inventario.cerrado`` (processed since contract 1.1.0-rc.12): the period's periodic inventory.
+
+    The close is the event's ``origen.id_externo``: another with the same origin replaces it. With
+    ``unidad_externa`` the location must be mapped; without it the books compare ``stock_valorizado`` with the
+    inventory account.
+    """
+
+    periodo_desde: Fecha
+    periodo_hasta: Fecha
+    costo_vendido: Monto
+    stock_valorizado: Monto
+    unidad_externa: NotRequired[str]
+    mermas: NotRequired[list[Merma]]
+    #: Positive when the count found more than the books.
+    varianza: NotRequired[Monto]
+
+
+ConceptoImportacion = Literal[
+    "anticipo", "mercaderia", "flete", "seguro", "despachante", "impuesto_credito", "impuesto_costo", "otro"
+]
+
+
+class CostoFinal(TypedDict, total=False):
+    articulo: Referencia
+    cantidad: Monto
+    costo_total: Monto
+    costo_unitario: Monto
+
+
+class EventoImportacion(TypedDict):
+    """``datos`` of ``importacion.*`` (processed since contract 1.1.0-rc.12): one step of an import folder.
+
+    Outside ``importacion.anticipo`` and ``importacion.cierre``, an ``importe`` needs its ``concepto``.
+    ``costo_final`` goes only in ``importacion.cierre``.
+    """
+
+    carpeta: Referencia
+    fecha: Fecha
+    moneda: str
+    incoterm: NotRequired[str]
+    tipo_cambio: NotRequired[Monto | None]
+    importe: NotRequired[Monto]
+    concepto: NotRequired[ConceptoImportacion]
+    documento: NotRequired[Referencia]
+    costo_final: NotRequired[list[CostoFinal]]
+
+
+class LineaOrdenCompra(TypedDict):
+    numero: int
+    descripcion: str
+    cantidad: Monto
+    precio_unitario: Monto
+    articulo: NotRequired[Referencia]
+    #: The delivery location.
+    unidad_externa: NotRequired[str]
+
+
+class OrdenCompra(TypedDict):
+    """A purchase order for ``PUT /v1/ordenes-compra`` (contract 1.1.0-rc.11). The supplier must be replicated first."""
+
+    numero: str
+    fecha: Fecha
+    proveedor: Referencia
+    moneda: str
+    lineas: list[LineaOrdenCompra]
+    estado: Literal["abierta", "parcial", "cerrada", "anulada"]
+    version_externa: int
+
+
+class LineaRemito(TypedDict, total=False):
+    #: The order line it receives; without it, ``costo_unitario`` values it.
+    linea_oc: int
+    articulo: Referencia
+    cantidad_recibida: Monto
+    costo_unitario: Monto
+
+
+class Remito(TypedDict):
+    """A goods receipt for ``PUT /v1/remitos`` (contract 1.1.0-rc.11). One that arrives before its order waits."""
+
+    numero: str
+    fecha: Fecha
+    proveedor: Referencia
+    lineas: list[LineaRemito]
+    version_externa: int
+    orden_compra: NotRequired[Referencia]
+    unidad_externa: NotRequired[str]
+
+
+class DocumentoConciliado(TypedDict, total=False):
+    documento_id: str
+    tipo_comprobante: str
+    serie: str
+    numero: str
+    neto: str
+    rechazado: bool
+
+
+class ConciliacionOrdenCompra(TypedDict):
+    """The three-way match of an order (contract 1.1.0-rc.11), also the ``datos`` of ``orden_compra.conciliada``.
+
+    ``pendiente``: no invoice linked. ``cerrada``: everything ordered was received and invoiced within the
+    tolerance. ``diferencia``: invoiced more than received, or an invoice in another currency. ``parcial``: the rest.
+    """
+
+    orden_compra: Referencia
+    numero: str
+    resultado: Literal["pendiente", "parcial", "cerrada", "diferencia"]
+    moneda: str
+    pedido: str
+    recibido: str
+    facturado: str
+    documentos: list[DocumentoConciliado]
+    #: Why there is a difference, for a person.
+    motivo: NotRequired[str | None]
+
+
+class ResultadoRemito(TypedDict, total=False):
+    id: str
+    #: The match of its order, or ``None`` while the order has not arrived.
+    orden_compra: ConciliacionOrdenCompra | None
+
+
 class Receptor(TypedDict):
     """The receiver of an issued CFE (an e-Factura and its notes need a RUT)."""
 
@@ -450,6 +582,17 @@ class RetencionMes(TypedDict):
     importe: str
 
 
+class IvaMes(TypedDict):
+    """The month's VAT return (contract 1.1.0-rc.9). While ``pendiente``, what declaring it today would take."""
+
+    estado: Literal["pendiente", "declarada", "pagada"]
+    #: VAT on sales minus VAT on purchases minus the VAT withheld; may be negative.
+    neto: str
+    a_pagar: str
+    #: What carries to the next return.
+    saldo_a_favor: str
+
+
 class LecturaMes(TypedDict):
     """Where the books of a month stand (``GET /v1/lectura/mes``)."""
 
@@ -459,6 +602,7 @@ class LecturaMes(TypedDict):
     periodo_cerrado: bool
     comprobantes: ComprobantesMes
     retenciones: list[RetencionMes]
+    iva: IvaMes
 
 
 class MesTesoreria(TypedDict):
@@ -553,6 +697,8 @@ class ResultadoTesoreria(TypedDict, total=False):
     #: The books had similar movements: a person checks it was not registered twice.
     revisar: bool
     anulado: bool
+    #: A stable link to it in the accountant's web app (contract 1.1.0-rc.10); ``None`` without one.
+    enlace: str | None
 
 
 class PartidaAbierta(TypedDict, total=False):

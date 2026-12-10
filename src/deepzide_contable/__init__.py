@@ -8,7 +8,7 @@
 Standard library only. See the README for the full guide.
 """
 
-__version__ = "1.1.0rc8"
+__version__ = "1.1.0rc12"
 
 from deepzide_contable.client import (  # __version__ first: the client reads it
     ApiResponse,
@@ -18,6 +18,8 @@ from deepzide_contable.client import (  # __version__ first: the client reads it
     EmissionResult,
     ErpEventResult,
     EventPage,
+    GoodsReceiptResult,
+    PurchaseOrderResult,
     ReplicaResult,
     TreasuryResult,
     stable_key,
@@ -49,10 +51,12 @@ __all__ = [
     "EmissionResult",
     "ErpEventResult",
     "EventPage",
+    "GoodsReceiptResult",
     "HttpResponse",
     "LockedError",
     "NotFoundError",
     "PermissionDeniedError",
+    "PurchaseOrderResult",
     "RateLimitedError",
     "ReplicaResult",
     "ServerError",

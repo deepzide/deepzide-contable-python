@@ -36,6 +36,7 @@ from deepzide_contable.types import (
     BaseComparacion,
     CentroCosto,
     CentroCostoReplica,
+    ConciliacionOrdenCompra,
     Correccion,
     Cuenta,
     Documento,
@@ -51,7 +52,10 @@ from deepzide_contable.types import (
     MapeoTesoreria,
     MapeoUnidad,
     MovimientoTesoreriaEntrada,
+    OrdenCompra,
     PartidaAbierta,
+    Remito,
+    ResultadoRemito,
     ResultadoTesoreria,
     Sobre,
     Suscripcion,
@@ -135,6 +139,29 @@ class EmissionResult:
 class ReplicaResult:
     tercero: dict[str, Any]
     #: 201 when the counterparty was created, 200 when updated (or an older version was ignored).
+    status: int
+
+    @property
+    def created(self) -> bool:
+        return self.status == 201  # noqa: PLR2004
+
+
+@dataclass(frozen=True)
+class PurchaseOrderResult:
+    #: The order's three-way match as the books have it after the replica.
+    conciliacion: ConciliacionOrdenCompra
+    #: 201 when the order was created, 200 when updated (or an older version was ignored).
+    status: int
+
+    @property
+    def created(self) -> bool:
+        return self.status == 201  # noqa: PLR2004
+
+
+@dataclass(frozen=True)
+class GoodsReceiptResult:
+    #: ``id`` and the match of its order (``None`` while the order has not arrived).
+    remito: ResultadoRemito
     status: int
 
     @property
@@ -233,6 +260,7 @@ class ConnectorClient:
         self.documents = Documents(self)
         self.counterparties = Counterparties(self)
         self.masters = Masters(self)
+        self.purchases = Purchases(self)
         self.events = Events(self)
         self.erp_events = ErpEvents(self)
         self.subscriptions = Subscriptions(self)
@@ -538,6 +566,40 @@ class Counterparties(_Resource):
     ) -> Iterator[dict[str, Any]]:
         params = {"id_fiscal": id_fiscal, "limite": page_size}
         return self._client.paginate("v1/terceros", params, legal_entity_id=legal_entity_id)
+
+
+class Purchases(_Resource):
+    """``/v1/ordenes-compra`` and ``/v1/remitos``: purchase orders and goods receipts for the three-way match.
+
+    The supplier must be replicated first (``client.counterparties.replicate``). The result of the match also
+    arrives as ``orden_compra.conciliada`` each time it changes.
+    """
+
+    def replicate_order(
+        self,
+        sistema: str,
+        id_externo: str,
+        orden: OrdenCompra,
+        *,
+        legal_entity_id: str | uuid.UUID | None = None,
+    ) -> PurchaseOrderResult:
+        """Create or update the order (an older ``version_externa`` is ignored by the service)."""
+        path = f"v1/ordenes-compra/{urllib.parse.quote(sistema, safe='')}/{urllib.parse.quote(id_externo, safe='')}"
+        response = self._client.request("PUT", path, json_body=orden, legal_entity_id=legal_entity_id)
+        return PurchaseOrderResult(cast(ConciliacionOrdenCompra, response.data), response.status)
+
+    def replicate_receipt(
+        self,
+        sistema: str,
+        id_externo: str,
+        remito: Remito,
+        *,
+        legal_entity_id: str | uuid.UUID | None = None,
+    ) -> GoodsReceiptResult:
+        """Create or update the receipt; one that names an order that has not arrived waits for it."""
+        path = f"v1/remitos/{urllib.parse.quote(sistema, safe='')}/{urllib.parse.quote(id_externo, safe='')}"
+        response = self._client.request("PUT", path, json_body=remito, legal_entity_id=legal_entity_id)
+        return GoodsReceiptResult(cast(ResultadoRemito, response.data), response.status)
 
 
 class Masters(_Resource):

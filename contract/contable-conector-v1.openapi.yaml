@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: DeepZide Contable, Conector SDK
-  version: 1.1.0-rc.8
+  version: 1.1.0-rc.12
   summary: Contrato entre el módulo contable DeepZide y cualquier ERP.
   description: 'Contrato único entre el Servicio de Contabilidad DeepZide y cualquier ERP (Uruframe, Viventi, ERPs
     externos).
@@ -752,15 +752,25 @@ paths:
       responses:
         '200':
           description: Actualizada, o ignorada si version_externa no es mayor que la aplicada
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ConciliacionOrdenCompra'
         '201':
           description: Creada
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ConciliacionOrdenCompra'
+        '422':
+          $ref: '#/components/responses/Invalido'
         '401':
           $ref: '#/components/responses/NoAutenticado'
         '403':
           $ref: '#/components/responses/SinPermiso'
         '429':
           $ref: '#/components/responses/DemasiadasPeticiones'
-      x-fase: 3
+      x-fase: 2
       security:
       - sso:
         - contable.maestros.escribir
@@ -790,16 +800,26 @@ paths:
               $ref: '#/components/schemas/Remito'
       responses:
         '200':
-          description: Actualizada, o ignorada si version_externa no es mayor que la aplicada
+          description: Actualizado, o ignorado si version_externa no es mayor que la aplicada
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ResultadoRemito'
         '201':
           description: Creado
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ResultadoRemito'
+        '422':
+          $ref: '#/components/responses/Invalido'
         '401':
           $ref: '#/components/responses/NoAutenticado'
         '403':
           $ref: '#/components/responses/SinPermiso'
         '429':
           $ref: '#/components/responses/DemasiadasPeticiones'
-      x-fase: 3
+      x-fase: 2
       security:
       - sso:
         - contable.maestros.escribir
@@ -1964,11 +1984,17 @@ webhooks:
   orden_compra.conciliada:
     post:
       summary: Resultado de tres vías; la OC queda cerrada, parcial o con diferencia
+      description: Sale cada vez que cambia el resultado o sus importes (un remito, una factura vinculada o
+        rechazada).
       requestBody:
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/Sobre'
+              allOf:
+              - $ref: '#/components/schemas/Sobre'
+              - properties:
+                  datos:
+                    $ref: '#/components/schemas/ConciliacionOrdenCompra'
       responses:
         '200':
           description: Recibido
@@ -2562,6 +2588,14 @@ components:
           id:
             type: string
             format: uuid
+          enlace:
+            type:
+            - string
+            - 'null'
+            format: uri
+            description: >-
+              Enlace estable a este documento en la interfaz web del contable (desde 1.1.0-rc.10). null si la organización no
+              tiene interfaz web configurada. Lo abre una persona con su propia sesión; no da acceso por sí mismo.
           razon_social_id:
             type: string
             format: uuid
@@ -2619,6 +2653,14 @@ components:
         id:
           type: string
           format: uuid
+        enlace:
+          type:
+          - string
+          - 'null'
+          format: uri
+          description: >-
+            Enlace estable a este asiento en la interfaz web del contable (desde 1.1.0-rc.10). null si la organización no
+            tiene interfaz web configurada. Lo abre una persona con su propia sesión; no da acceso por sí mismo.
         numero:
           type: integer
         fecha:
@@ -2793,6 +2835,14 @@ components:
         id:
           type: string
           format: uuid
+        enlace:
+          type:
+          - string
+          - 'null'
+          format: uri
+          description: >-
+            Enlace estable a este cobro o pago en la interfaz web del contable (desde 1.1.0-rc.10). null si la organización no
+            tiene interfaz web configurada. Lo abre una persona con su propia sesión; no da acceso por sí mismo.
         resultado:
           type: string
           enum:
@@ -2971,6 +3021,84 @@ components:
           minimum: 1
           description: Versión del objeto en el sistema de origen. Una versión menor o igual a la aplicada no se
             aplica.
+    ConciliacionOrdenCompra:
+      type: object
+      description: >-
+        El cruce de tres vías de una orden (desde 1.1.0-rc.11). Compara importes netos en la moneda de la orden:
+        pedido (cantidad por precio), recibido (cada línea de remito al precio de su línea de la orden, o a su
+        costo si no nombra línea) y facturado (facturas vinculadas menos notas de crédito; las rechazadas no
+        cuentan). La tolerancia es un porcentaje de lo recibido que configura cada razón social (2 % por defecto).
+      required:
+      - orden_compra
+      - numero
+      - resultado
+      - moneda
+      - pedido
+      - recibido
+      - facturado
+      - documentos
+      properties:
+        orden_compra:
+          $ref: '#/components/schemas/Referencia'
+        numero:
+          type: string
+        resultado:
+          type: string
+          enum:
+          - pendiente
+          - parcial
+          - cerrada
+          - diferencia
+          description: >-
+            pendiente: sin factura vinculada. cerrada: todo lo pedido se recibió y se facturó dentro de la
+            tolerancia. diferencia: se facturó más de lo recibido fuera de la tolerancia, o hay una factura en
+            otra moneda. parcial: el resto.
+        motivo:
+          type:
+          - string
+          - 'null'
+          description: Por qué hay diferencia, para mostrarlo a una persona
+        moneda:
+          type: string
+        pedido:
+          $ref: '#/components/schemas/Monto'
+        recibido:
+          $ref: '#/components/schemas/Monto'
+        facturado:
+          $ref: '#/components/schemas/Monto'
+        documentos:
+          type: array
+          description: >-
+            Las facturas y notas vinculadas: porque nombran la orden (referencias.orden_compra), porque una
+            persona las vinculó, o porque son la única orden abierta del proveedor en su moneda cuyo pendiente
+            coincide con el neto.
+          items:
+            type: object
+            properties:
+              documento_id:
+                type: string
+                format: uuid
+              tipo_comprobante:
+                type: string
+              serie:
+                type: string
+              numero:
+                type: string
+              neto:
+                $ref: '#/components/schemas/Monto'
+              rechazado:
+                type: boolean
+    ResultadoRemito:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        orden_compra:
+          oneOf:
+          - $ref: '#/components/schemas/ConciliacionOrdenCompra'
+          - type: 'null'
+          description: El cruce de su orden, o null si la orden todavía no llegó
     Tercero:
       type: object
       required:
@@ -3601,10 +3729,9 @@ components:
       - anulado
     TipoEventoEntrada:
       type: string
-      description: 'Lo que el ERP informa por /v1/eventos-erp. Fase en la que el servicio procesa cada uno: 1
-        (salida del 1/3) para inventario.cerrado, transferencia.recibida, unidad.creada, unidad.modificada,
-        caja.arqueada, gasto_efectivo.registrado, retiro_socio.registrado, sueldos.recibos_importados y
-        comprobante.estado_fiscal; 3 para importacion.*.'
+      description: 'Lo que el ERP informa por /v1/eventos-erp. Se procesan hoy comprobante.estado_fiscal,
+        unidad.creada, unidad.modificada, inventario.cerrado e importacion.* (desde 1.1.0-rc.12). El resto responde
+        422 TIPO_NO_SOPORTADO hasta que se acuerden sus datos.'
       enum:
       - inventario.cerrado
       - transferencia.recibida
@@ -3673,7 +3800,16 @@ components:
           format: date-time
     EventoImportacion:
       type: object
-      description: Datos de los eventos importacion.*. Valorizados por el ERP; el contable registra sin recalcular.
+      description: >-
+        Datos de los eventos importacion.*. Valorizados por el ERP; el contable registra sin recalcular, en su
+        moneda funcional al tipo_cambio del evento (o el oficial si no lo trae). Cada evento es un movimiento de su
+        carpeta, que se abre con el primero. Los conceptos capitalizables (mercaderia, flete, seguro, despachante,
+        impuesto_costo, otro) van a importaciones en trámite contra importaciones a liquidar, la cuenta puente
+        contra la que se registran las facturas del proveedor, del flete y del despachante. impuesto_credito va al
+        IVA compras que configure la razón social. Un anticipo (importacion.anticipo o concepto anticipo) no genera
+        asiento: el pago va por tesorería. importacion.cierre pasa lo capitalizado a mercaderías y cierra la
+        carpeta; después, un evento de esa carpeta queda fallido. Fuera de anticipo y cierre, un importe necesita
+        su concepto.
       required:
       - carpeta
       - fecha
@@ -3755,7 +3891,14 @@ components:
           description: Código de un centro de costo activo de la razón social
     InventarioCerrado:
       type: object
-      description: Datos de inventario.cerrado
+      description: >-
+        Datos de inventario.cerrado (inventario periódico). Un asiento al último día del período: costo de
+        ventas y cada merma al debe, contra mercaderías; la varianza positiva (el conteo encontró más que los
+        libros) a mercaderías contra diferencias de inventario, y la negativa al revés. El cierre es el
+        origen.id_externo del evento: otro con el mismo origen lo reemplaza (el asiento anterior se revierte).
+        Con unidad_externa, las líneas de resultado llevan el centro de costo del local, que tiene que estar
+        mapeado (si no, el evento queda fallido y se reintenta después de mapearlo). Sin unidad_externa, el
+        contable compara stock_valorizado con el saldo de mercaderías (T27).
       required:
       - periodo_desde
       - periodo_hasta
@@ -3784,6 +3927,7 @@ components:
                 $ref: '#/components/schemas/Monto'
         varianza:
           $ref: '#/components/schemas/Monto'
+          description: Positiva si el conteo encontró más que los libros
         stock_valorizado:
           $ref: '#/components/schemas/Monto'
     LecturaResultado:
@@ -3882,6 +4026,32 @@ components:
                 description: pendiente es que todavía no se declaró
               importe:
                 $ref: '#/components/schemas/Monto'
+        iva:
+          type: object
+          description: >-
+            La liquidación de IVA del mes (desde 1.1.0-rc.9). Mientras está pendiente, los importes son lo que
+            tomaría declararla hoy: los saldos de las cuentas de IVA al último día del mes.
+          required:
+          - estado
+          - neto
+          - a_pagar
+          - saldo_a_favor
+          properties:
+            estado:
+              type: string
+              enum:
+              - pendiente
+              - declarada
+              - pagada
+            neto:
+              $ref: '#/components/schemas/Monto'
+              description: IVA ventas menos IVA compras menos las retenciones de IVA sufridas; puede ser negativo
+            a_pagar:
+              $ref: '#/components/schemas/Monto'
+              description: Lo que queda a pagar después de descontar el saldo a favor del mes anterior
+            saldo_a_favor:
+              $ref: '#/components/schemas/Monto'
+              description: El saldo a favor que pasa a la liquidación siguiente
     LecturaTesoreria:
       type: object
       required:
