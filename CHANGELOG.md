@@ -2,6 +2,15 @@
 
 Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). Versiones: [PEP 440](https://peps.python.org/pep-0440/).
 
+## 1.1.0rc12 (sin publicar)
+
+Contrato `contable-conector-v1` (`1.1.0-rc.12`). Compatible con 1.1.0rc8. Incluye lo de los contratos `1.1.0-rc.9` a `1.1.0-rc.11`, que no se publicaron por separado.
+
+- `client.purchases.replicate_order(sistema, id_externo, orden)` (`PUT /v1/ordenes-compra`, scope `contable.maestros.escribir`) y `client.purchases.replicate_receipt(sistema, id_externo, remito)` (`PUT /v1/remitos`): el cruce de tres vías con las facturas del proveedor. Devuelven `PurchaseOrderResult` (`conciliacion`, `status`, `created`) y `GoodsReceiptResult` (`remito`, con el cruce de su orden). Tipos `OrdenCompra`, `LineaOrdenCompra`, `Remito`, `LineaRemito`, `ConciliacionOrdenCompra` (también los `datos` de `orden_compra.conciliada`), `DocumentoConciliado` y `ResultadoRemito`.
+- `iva` en `LecturaMes` (tipo `IvaMes`): la liquidación de IVA del mes, con `estado`, `neto`, `a_pagar` y `saldo_a_favor`.
+- `enlace` en `Documento` y `ResultadoTesoreria`: el enlace estable a la interfaz web del contable, o `None` si la organización no la configuró.
+- El servicio procesa `inventario.cerrado` e `importacion.*`. Tipos nuevos para sus `datos`: `InventarioCerrado` (con `Merma`) y `EventoImportacion` (con `ConceptoImportacion` y `CostoFinal`).
+
 ## 1.1.0rc8 (sin publicar)
 
 Contrato `contable-conector-v1` (`1.1.0-rc.8`). Compatible con 1.1.0rc7.

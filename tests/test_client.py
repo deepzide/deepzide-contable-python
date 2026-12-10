@@ -7,6 +7,7 @@ import datetime as dt
 import urllib.parse
 import uuid
 from decimal import Decimal
+from typing import Any
 
 import pytest
 
@@ -24,7 +25,7 @@ from deepzide_contable import (
     stable_key,
 )
 from deepzide_contable.transport import HttpResponse
-from deepzide_contable.types import DocumentoEntrada, EventoEntrada
+from deepzide_contable.types import DocumentoEntrada, EventoEntrada, Referencia
 from tests.conftest import BASE, ENTITY, TOKEN, Clock, FakeTransport, reply
 
 DOCUMENT: DocumentoEntrada = {
@@ -506,3 +507,62 @@ def test_reading_sends_the_range_and_its_filters_as_text(client: ConnectorClient
     assert first.headers["DZ-Razon-Social"] == ENTITY
     assert urllib.parse.parse_qs(urllib.parse.urlsplit(second.url).query)["centro_costo_id"] == [str(uuid.UUID(int=7))]
     assert (found["resultado"], expenses["desvios"]) == ("450.00", 0)
+
+
+def test_purchase_orders_and_receipts_are_replicated_by_their_origin(
+    client: ConnectorClient, transport: FakeTransport
+) -> None:
+    match: dict[str, Any] = {
+        "orden_compra": {"sistema": "uruframe", "id_externo": "OC 587"},
+        "numero": "OC-0587",
+        "resultado": "pendiente",
+        "motivo": None,
+        "moneda": "UYU",
+        "pedido": "8000.00",
+        "recibido": "0.00",
+        "facturado": "0.00",
+        "documentos": [],
+    }
+    transport.responses += [
+        reply(201, match),
+        reply(200, {"id": "r-1", "orden_compra": {**match, "resultado": "parcial", "recibido": "4000.00"}}),
+    ]
+    supplier: Referencia = {"sistema": "uruframe", "id_externo": "PROV-7"}
+
+    order = client.purchases.replicate_order(
+        "uruframe",
+        "OC 587",
+        {
+            "numero": "OC-0587",
+            "fecha": "2026-11-02",
+            "proveedor": supplier,
+            "moneda": "UYU",
+            "estado": "abierta",
+            "lineas": [{"numero": 1, "descripcion": "Harina", "cantidad": "10", "precio_unitario": "800.00"}],
+            "version_externa": 1,
+        },
+    )
+    receipt = client.purchases.replicate_receipt(
+        "uruframe",
+        "R-1",
+        {
+            "numero": "R-1",
+            "fecha": "2026-11-05",
+            "proveedor": supplier,
+            "orden_compra": {"sistema": "uruframe", "id_externo": "OC 587"},
+            "lineas": [{"linea_oc": 1, "cantidad_recibida": "5"}],
+            "version_externa": 1,
+        },
+    )
+
+    first, second = transport.api
+    assert (first.method, first.url, second.url) == (
+        "PUT",
+        f"{BASE}/v1/ordenes-compra/uruframe/OC%20587",
+        f"{BASE}/v1/remitos/uruframe/R-1",
+    )
+    assert second.json()["lineas"] == [{"linea_oc": 1, "cantidad_recibida": "5"}]
+    assert (order.created, order.conciliacion["resultado"]) == (True, "pendiente")
+    assert receipt.created is False
+    assert receipt.remito["orden_compra"] is not None
+    assert receipt.remito["orden_compra"]["recibido"] == "4000.00"
