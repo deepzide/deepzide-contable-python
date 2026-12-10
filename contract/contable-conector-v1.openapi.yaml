@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: DeepZide Contable, Conector SDK
-  version: 1.1.0-rc.5
+  version: 1.1.0-rc.8
   summary: Contrato entre el módulo contable DeepZide y cualquier ERP.
   description: 'Contrato único entre el Servicio de Contabilidad DeepZide y cualquier ERP (Uruframe, Viventi, ERPs
     externos).
@@ -397,11 +397,18 @@ paths:
       - Tesoreria
       operationId: registrarCobro
       summary: Registrar un cobro hecho en el ERP (caja, transferencia, tarjeta)
-      description: 'Regla del primero que registra: si el contable ya tiene un cobro equivalente, no se duplica,
+      description: 'Regla del primero que registra: si el contable ya tiene un cobro equivalente (mismo tercero,
+        importe, moneda y cuenta de tesorería, a ±3 días hábiles, registrado desde el banco y sin vincular a un
+        sistema), no se duplica: se vincula al existente y la respuesta trae resultado=conciliado. Si hay varios
+        candidatos se registra con revisar=true. Un cobro con retenciones siempre se registra.
 
-        se concilia contra el existente y la respuesta trae resultado=conciliado.
+        El mismo origen enviado otra vez responde el primer resultado (200). `cuenta_tesoreria` debe estar mapeada
+        (PUT /v1/mapeos/tesoreria): si no, 422 CUENTA_TESORERIA_NO_MAPEADA. Un tercero no replicado: 422
+        TERCERO_NO_REPLICADO.
 
-        '
+        Una aplicación a un comprobante que el contable todavía no tiene registrado (una seña antes de su factura,
+        un CFE aún no aceptado) queda a cuenta en `pendientes` y se aplica sola cuando se registra. Lo que ninguna
+        aplicación nombra queda a cuenta.'
       parameters:
       - $ref: '#/components/parameters/RazonSocial'
       - $ref: '#/components/parameters/IdempotencyKey'
@@ -424,13 +431,109 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ResultadoTesoreria'
+        '409':
+          $ref: '#/components/responses/Conflicto'
+        '422':
+          $ref: '#/components/responses/Invalido'
         '401':
           $ref: '#/components/responses/NoAutenticado'
         '403':
           $ref: '#/components/responses/SinPermiso'
         '429':
           $ref: '#/components/responses/DemasiadasPeticiones'
-      x-fase: 3
+      x-fase: 2
+      security:
+      - sso:
+        - contable.tesoreria.escribir
+  /v1/cobros/{sistema}/{id_externo}:
+    get:
+      tags:
+      - Tesoreria
+      operationId: leerCobro
+      summary: El cobro que envió el ERP, como está ahora en el contable
+      description: Las aplicaciones hechas, las pendientes y lo que queda a cuenta.
+      parameters:
+      - $ref: '#/components/parameters/RazonSocial'
+      - name: sistema
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: id_externo
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          description: El movimiento
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ResultadoTesoreria'
+        '404':
+          $ref: '#/components/responses/NoEncontrado'
+        '401':
+          $ref: '#/components/responses/NoAutenticado'
+        '403':
+          $ref: '#/components/responses/SinPermiso'
+        '429':
+          $ref: '#/components/responses/DemasiadasPeticiones'
+      x-fase: 2
+      security:
+      - sso:
+        - contable.tesoreria.leer
+  /v1/cobros/{sistema}/{id_externo}/anular:
+    post:
+      tags:
+      - Tesoreria
+      operationId: anularCobro
+      summary: Anular un cobro que envió el ERP
+      description: 'Registra el asiento de reverso en `fecha` (por defecto, hoy): el cliente vuelve a deber lo que
+        el movimiento había cancelado, y lo pendiente se descarta. Anular otra vez responde el mismo resultado
+        (anulado=true). 409 COBRO_CONCILIADO si el extracto bancario ya lo concilió o si lo registró primero el
+        contador: lo deshace el contador.'
+      parameters:
+      - $ref: '#/components/parameters/RazonSocial'
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - name: sistema
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: id_externo
+        in: path
+        required: true
+        schema:
+          type: string
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                fecha:
+                  type: string
+                  format: date
+      responses:
+        '200':
+          description: Anulado
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ResultadoTesoreria'
+        '404':
+          $ref: '#/components/responses/NoEncontrado'
+        '409':
+          $ref: '#/components/responses/Conflicto'
+        '401':
+          $ref: '#/components/responses/NoAutenticado'
+        '403':
+          $ref: '#/components/responses/SinPermiso'
+        '429':
+          $ref: '#/components/responses/DemasiadasPeticiones'
+      x-fase: 2
       security:
       - sso:
         - contable.tesoreria.escribir
@@ -439,8 +542,11 @@ paths:
       tags:
       - Tesoreria
       operationId: registrarPago
-      summary: Registrar un pago a proveedor hecho en el ERP
-      description: Misma regla que cobros. El contable calcula retenciones y emite el e-Resguardo si corresponde.
+      summary: Registrar una devolución a un cliente hecha en el ERP
+      description: 'Por ahora solo devoluciones (`devolucion: true`): se aplican a las notas de crédito que nombran
+        las aplicaciones y, lo que sobra, al dinero que el cliente tiene a cuenta. Los pagos a proveedores se hacen
+        en el contable (corridas de pago): sin `devolucion`, 422 PAGO_A_PROVEEDOR_NO_DISPONIBLE. Mismo mapeo,
+        mismo origen y mismas aplicaciones pendientes que cobros; no busca equivalentes.'
       parameters:
       - $ref: '#/components/parameters/RazonSocial'
       - $ref: '#/components/parameters/IdempotencyKey'
@@ -452,24 +558,118 @@ paths:
               $ref: '#/components/schemas/MovimientoTesoreriaEntrada'
       responses:
         '201':
-          description: Orden de pago registrada
+          description: Devolución registrada
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/ResultadoTesoreria'
         '200':
-          description: Ya existía, conciliado
+          description: Ya existía (mismo origen)
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/ResultadoTesoreria'
+        '422':
+          $ref: '#/components/responses/Invalido'
         '401':
           $ref: '#/components/responses/NoAutenticado'
         '403':
           $ref: '#/components/responses/SinPermiso'
         '429':
           $ref: '#/components/responses/DemasiadasPeticiones'
-      x-fase: 3
+      x-fase: 2
+      security:
+      - sso:
+        - contable.tesoreria.escribir
+  /v1/pagos/{sistema}/{id_externo}:
+    get:
+      tags:
+      - Tesoreria
+      operationId: leerPago
+      summary: El pago que envió el ERP, como está ahora en el contable
+      description: Las aplicaciones hechas, las pendientes y lo que queda a cuenta.
+      parameters:
+      - $ref: '#/components/parameters/RazonSocial'
+      - name: sistema
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: id_externo
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          description: El movimiento
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ResultadoTesoreria'
+        '404':
+          $ref: '#/components/responses/NoEncontrado'
+        '401':
+          $ref: '#/components/responses/NoAutenticado'
+        '403':
+          $ref: '#/components/responses/SinPermiso'
+        '429':
+          $ref: '#/components/responses/DemasiadasPeticiones'
+      x-fase: 2
+      security:
+      - sso:
+        - contable.tesoreria.leer
+  /v1/pagos/{sistema}/{id_externo}/anular:
+    post:
+      tags:
+      - Tesoreria
+      operationId: anularPago
+      summary: Anular un pago que envió el ERP
+      description: 'Registra el asiento de reverso en `fecha` (por defecto, hoy): el cliente vuelve a deber lo que
+        el movimiento había cancelado, y lo pendiente se descarta. Anular otra vez responde el mismo resultado
+        (anulado=true). 409 COBRO_CONCILIADO si el extracto bancario ya lo concilió o si lo registró primero el
+        contador: lo deshace el contador.'
+      parameters:
+      - $ref: '#/components/parameters/RazonSocial'
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - name: sistema
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: id_externo
+        in: path
+        required: true
+        schema:
+          type: string
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                fecha:
+                  type: string
+                  format: date
+      responses:
+        '200':
+          description: Anulado
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ResultadoTesoreria'
+        '404':
+          $ref: '#/components/responses/NoEncontrado'
+        '409':
+          $ref: '#/components/responses/Conflicto'
+        '401':
+          $ref: '#/components/responses/NoAutenticado'
+        '403':
+          $ref: '#/components/responses/SinPermiso'
+        '429':
+          $ref: '#/components/responses/DemasiadasPeticiones'
+      x-fase: 2
       security:
       - sso:
         - contable.tesoreria.escribir
@@ -837,6 +1037,55 @@ paths:
       security:
       - sso:
         - contable.maestros.escribir
+  /v1/mapeos/tesoreria:
+    put:
+      tags:
+      - Maestros
+      operationId: mapearTesoreria
+      summary: Asignar cada caja, banco o cuenta de tarjeta del ERP a una cuenta de tesorería del contable
+      description: 'Operación a nivel de tenant: cada ítem indica su razón social, que debe pertenecer al tenant
+        del token. `cuenta_tesoreria` es el nombre que usan cobros y pagos; mapearla otra vez la reemplaza.'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: array
+              items:
+                type: object
+                required:
+                - sistema
+                - cuenta_tesoreria
+                - razon_social_id
+                - cuenta_tesoreria_id
+                properties:
+                  sistema:
+                    type: string
+                  cuenta_tesoreria:
+                    type: string
+                    example: caja-planta
+                  razon_social_id:
+                    type: string
+                    format: uuid
+                  cuenta_tesoreria_id:
+                    type: string
+                    format: uuid
+                    description: Una cuenta de tesorería activa (caja, banco o fondo fijo) de esa razón social
+      responses:
+        '200':
+          description: Mapeo guardado
+        '422':
+          $ref: '#/components/responses/Invalido'
+        '401':
+          $ref: '#/components/responses/NoAutenticado'
+        '403':
+          $ref: '#/components/responses/SinPermiso'
+        '429':
+          $ref: '#/components/responses/DemasiadasPeticiones'
+      x-fase: 2
+      security:
+      - sso:
+        - contable.maestros.escribir
   /v1/emisiones:
     post:
       tags:
@@ -1192,6 +1441,87 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/LecturaGastos'
+        '422':
+          $ref: '#/components/responses/Invalido'
+        '401':
+          $ref: '#/components/responses/NoAutenticado'
+        '403':
+          $ref: '#/components/responses/SinPermiso'
+        '429':
+          $ref: '#/components/responses/DemasiadasPeticiones'
+      x-fase: 1
+      security:
+      - sso:
+        - contable.lectura.leer
+  /v1/lectura/mes:
+    get:
+      tags:
+      - Lectura
+      operationId: leerEstadoMes
+      summary: Cómo está la contabilidad de un mes, para la tarjeta del tablero
+      description: El período, los comprobantes del mes por fecha de emisión y la liquidación de cada retención.
+      parameters:
+      - $ref: '#/components/parameters/RazonSocial'
+      - name: anio
+        in: query
+        required: true
+        schema:
+          type: integer
+          minimum: 2000
+          maximum: 2100
+      - name: mes
+        in: query
+        required: true
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 12
+      responses:
+        '200':
+          description: El estado del mes
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LecturaMes'
+        '422':
+          $ref: '#/components/responses/Invalido'
+        '401':
+          $ref: '#/components/responses/NoAutenticado'
+        '403':
+          $ref: '#/components/responses/SinPermiso'
+        '429':
+          $ref: '#/components/responses/DemasiadasPeticiones'
+      x-fase: 1
+      security:
+      - sso:
+        - contable.lectura.leer
+  /v1/lectura/tesoreria:
+    get:
+      tags:
+      - Lectura
+      operationId: leerCobrosPagos
+      summary: Lo cobrado y lo pagado cada mes de un rango (como máximo 24 meses)
+      parameters:
+      - $ref: '#/components/parameters/RazonSocial'
+      - name: desde
+        in: query
+        required: true
+        schema:
+          type: string
+          format: date
+      - name: hasta
+        in: query
+        required: true
+        schema:
+          type: string
+          format: date
+      responses:
+        '200':
+          description: Cada mes del rango, los que no tienen movimientos en cero
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LecturaTesoreria'
         '422':
           $ref: '#/components/responses/Invalido'
         '401':
@@ -1599,6 +1929,7 @@ webhooks:
   pago.aplicado:
     post:
       summary: Pago a proveedor aplicado, con neto, retención y e-Resguardo
+      description: Cualquier pago a un proveedor, venga de un lote de pagos, de un registro manual, de un fondo fijo o de una línea del extracto. Trae lo que el pago aplicó a cada documento.
       requestBody:
         content:
           application/json:
@@ -2039,6 +2370,10 @@ components:
           - string
           - 'null'
           format: uuid
+        centro_costo_codigo:
+          type: string
+          maxLength: 63
+          description: Código de un centro de costo activo de la razón social, en lugar de centro_costo_id (solo en la entrada)
         unidad_externa:
           type: string
           description: Local o sucursal del ERP, se traduce por el mapeo
@@ -2161,6 +2496,10 @@ components:
             documento_asociado:
               $ref: '#/components/schemas/Referencia'
               description: Factura que corrige una nota
+        centro_costo_codigo:
+          type: string
+          maxLength: 63
+          description: Código de un centro de costo activo de la razón social, para las líneas que no traen centro (solo en la entrada)
         unidad_externa:
           type: string
           description: Local del ERP al que pertenece el documento. Si todavía no está mapeado, el documento espera
@@ -2405,7 +2744,16 @@ components:
         importe:
           allOf:
           - $ref: '#/components/schemas/Monto'
-          description: Importe efectivamente cobrado o pagado. Si el ERP ya retuvo, informa las retenciones aplicadas.
+          description: Importe efectivamente cobrado o pagado. Si el cliente retuvo, informa las retenciones
+            aplicadas; los comprobantes se cancelan por el importe más ellas.
+        tipo_cambio:
+          type: string
+          description: En moneda extranjera; si no viene, el oficial del día hábil anterior a `fecha`.
+          example: '39.850000'
+        devolucion:
+          type: boolean
+          default: false
+          description: En POST /v1/pagos, el dinero se devuelve a un cliente. Hoy es la única clase de pago.
         cheque:
           type: object
           properties:
@@ -2426,8 +2774,8 @@ components:
           $ref: '#/components/schemas/Referencia'
         retenciones_aplicadas:
           type: array
-          description: Solo si el ERP ya practicó la retención; si no viene, el contable la calcula con el paquete
-            fiscal.
+          description: Solo en cobros, lo que el cliente retuvo (por ejemplo IVA). Va a la cuenta de retenciones
+            sufridas de ese impuesto, que la razón social configura.
           items:
             type: object
             required:
@@ -2471,33 +2819,61 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/Aplicacion'
+        pendientes:
+          type: array
+          description: Partes que esperan un comprobante que el contable todavía no tiene registrado; cuentan en
+            saldo_a_cuenta hasta que llega.
+          items:
+            $ref: '#/components/schemas/Aplicacion'
         saldo_a_cuenta:
           $ref: '#/components/schemas/Monto'
         origenes:
           type: array
           items:
             $ref: '#/components/schemas/Referencia'
+        revisar:
+          type: boolean
+          description: El contable tenía otros movimientos parecidos; una persona revisa que no esté dos veces.
+        anulado:
+          type: boolean
     PartidaAbierta:
       type: object
+      description: Un cargo con saldo (factura, nota u saldo inicial). El dinero a cuenta no se lista.
       properties:
         id:
           type: string
           format: uuid
+        documento_id:
+          type:
+          - string
+          - 'null'
+          format: uuid
+          description: El documento en el contable (null en un saldo inicial); se usa en las aplicaciones de cobros y pagos
         documento:
-          $ref: '#/components/schemas/Referencia'
+          allOf:
+          - $ref: '#/components/schemas/Referencia'
+          description: Solo si el documento vino del sistema que consulta
         lado:
           type: string
           enum:
           - cobrar
           - pagar
         tercero:
-          $ref: '#/components/schemas/Referencia'
+          allOf:
+          - $ref: '#/components/schemas/Referencia'
+          description: Solo si el sistema que consulta replicó el tercero
+        id_fiscal:
+          type: string
+          description: RUT o documento del tercero
         moneda:
           type: string
         importe_original:
           $ref: '#/components/schemas/Monto'
         saldo:
           $ref: '#/components/schemas/Monto'
+        emision:
+          type: string
+          format: date
         vencimiento:
           type: string
           format: date
@@ -3006,6 +3382,10 @@ components:
         unidad:
           type: string
           maxLength: 4
+        centro_costo_codigo:
+          type: string
+          maxLength: 63
+          description: Código de un centro de costo activo de la razón social. Pasa a la línea de la venta cuando la DGI acepta el comprobante; sin él, la línea toma el de la emisión
     EmisionEntrada:
       type: object
       required:
@@ -3088,7 +3468,11 @@ components:
           maxLength: 1000
         unidad_externa:
           type: string
-          description: El local del ERP (por su mapeo); si tiene cuenta propia de facturación, se usa esa
+          description: El local del ERP (por su mapeo); da el centro de costo de las líneas que no traen el suyo
+        centro_costo_codigo:
+          type: string
+          maxLength: 63
+          description: Código de un centro de costo activo de la razón social, para todas las líneas que no traen el suyo; tiene prioridad sobre el de unidad_externa
         origen:
           $ref: '#/components/schemas/Referencia'
     Emision:
@@ -3442,6 +3826,91 @@ components:
         periodo_cerrado:
           type: boolean
           description: false si algún mes del rango todavía puede cambiar
+    LecturaMes:
+      type: object
+      required:
+      - anio
+      - mes
+      - moneda
+      - periodo_cerrado
+      - comprobantes
+      - retenciones
+      properties:
+        anio:
+          type: integer
+        mes:
+          type: integer
+        moneda:
+          type: string
+          description: La moneda funcional de la razón social
+        periodo_cerrado:
+          type: boolean
+        comprobantes:
+          type: object
+          description: Los comprobantes con fecha de emisión en el mes
+          required:
+          - por_registrar
+          - observados
+          - registrados
+          properties:
+            por_registrar:
+              type: integer
+              description: Capturados o esperando aprobación
+            observados:
+              type: integer
+            registrados:
+              type: integer
+        retenciones:
+          type: array
+          description: Cada impuesto retenido del mes y su liquidación
+          items:
+            type: object
+            required:
+            - impuesto
+            - estado
+            - importe
+            properties:
+              impuesto:
+                type: string
+                example: IRAE
+              estado:
+                type: string
+                enum:
+                - pendiente
+                - declarada
+                - pagada
+                description: pendiente es que todavía no se declaró
+              importe:
+                $ref: '#/components/schemas/Monto'
+    LecturaTesoreria:
+      type: object
+      required:
+      - moneda
+      - meses
+      properties:
+        moneda:
+          type: string
+          description: La moneda funcional de la razón social
+        meses:
+          type: array
+          items:
+            type: object
+            required:
+            - anio
+            - mes
+            - cobrado
+            - pagado
+            properties:
+              anio:
+                type: integer
+              mes:
+                type: integer
+              cobrado:
+                $ref: '#/components/schemas/Monto'
+              pagado:
+                allOf:
+                - $ref: '#/components/schemas/Monto'
+                description: Lo que los pagos cancelaron de las facturas, con las retenciones
     LecturaGastos:
       type: object
       properties:

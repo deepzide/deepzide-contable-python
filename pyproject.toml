@@ -1,6 +1,6 @@
 [project]
 name = "deepzide-contable"
-version = "1.1.0rc5"
+version = "1.1.0rc8"
 description = "Cliente de Python del conector del Servicio de Contabilidad DeepZide (contrato contable-conector-v1)."
 readme = "README.md"
 requires-python = ">=3.11"

@@ -83,6 +83,8 @@ class LineaDocumento(TypedDict):
     descuento: NotRequired[Monto]
     impuesto_codigo: NotRequired[str]
     centro_costo_id: NotRequired[str | None]
+    #: An active cost center by its code, instead of ``centro_costo_id`` (an ERP that keeps its centers).
+    centro_costo_codigo: NotRequired[str]
     unidad_externa: NotRequired[str]
     cuenta_sugerida: NotRequired[str]
 
@@ -124,6 +126,8 @@ class DocumentoEntrada(TypedDict):
     vencimientos: NotRequired[list[Vencimiento]]
     referencias: NotRequired[dict[str, Any]]
     unidad_externa: NotRequired[str]
+    #: The cost center of the lines that bring none; it wins over ``unidad_externa``.
+    centro_costo_codigo: NotRequired[str]
     lote: NotRequired[dict[str, Any]]
     liquidacion: NotRequired[dict[str, Any]]
     condicion_pago: NotRequired[CondicionPago]
@@ -338,6 +342,8 @@ class LineaEmision(TypedDict):
     impuesto_codigo: NotRequired[Literal["IVA_BASICO", "IVA_MINIMO", "IVA_EXENTO"]]
     codigo: NotRequired[str]
     unidad: NotRequired[str]
+    #: The sale's line goes to this active cost center when the tax authority accepts the CFE.
+    centro_costo_codigo: NotRequired[str]
 
 
 class ReferenciaComprobante(TypedDict):
@@ -363,7 +369,10 @@ class EmisionEntrada(TypedDict):
     receptor: NotRequired[Receptor | None]
     referencias: NotRequired[list[ReferenciaComprobante]]
     adenda: NotRequired[str]
+    #: Gives the cost center of the lines that bring none (not the e-invoicing account).
     unidad_externa: NotRequired[str]
+    #: The cost center of the lines that bring none; it wins over ``unidad_externa``.
+    centro_costo_codigo: NotRequired[str]
 
 
 class Emision(TypedDict, total=False):
@@ -424,9 +433,141 @@ class LineaGasto(TypedDict):
     importe: str
 
 
+class ComprobantesMes(TypedDict):
+    """The month's documents by issue date."""
+
+    #: Captured or waiting for approval.
+    por_registrar: int
+    observados: int
+    registrados: int
+
+
+class RetencionMes(TypedDict):
+    """A tax withheld in the month and its return: ``pendiente`` is not declared yet."""
+
+    impuesto: str
+    estado: Literal["pendiente", "declarada", "pagada"]
+    importe: str
+
+
+class LecturaMes(TypedDict):
+    """Where the books of a month stand (``GET /v1/lectura/mes``)."""
+
+    anio: int
+    mes: int
+    moneda: str
+    periodo_cerrado: bool
+    comprobantes: ComprobantesMes
+    retenciones: list[RetencionMes]
+
+
+class MesTesoreria(TypedDict):
+    anio: int
+    mes: int
+    cobrado: str
+    #: What the payments settled of the invoices, the withholdings included.
+    pagado: str
+
+
+class LecturaTesoreria(TypedDict):
+    """Collected and paid each month of a range (``GET /v1/lectura/tesoreria``), the empty months at zero."""
+
+    moneda: str
+    meses: list[MesTesoreria]
+
+
 class LecturaGastos(TypedDict):
     """The expenses of a range per account and cost center, and how many purchases were unusual."""
 
     moneda: str
     desvios: int
     lineas: list[LineaGasto]
+
+
+class MapeoTesoreria(TypedDict):
+    """A cash desk, bank or card account of the connected system assigned to a treasury account of the books."""
+
+    sistema: str
+    cuenta_tesoreria: str
+    razon_social_id: str
+    cuenta_tesoreria_id: str
+
+
+class Aplicacion(TypedDict):
+    """Part of a collection or refund for one document: by the service's ``documento_id`` or the system's
+    ``documento`` (one of the two)."""
+
+    importe: Monto
+    documento_id: NotRequired[str]
+    documento: NotRequired[Referencia]
+
+
+class RetencionAplicada(TypedDict):
+    """What the customer withheld from a collection (for example ``IVA``)."""
+
+    impuesto: str
+    importe: Monto
+
+
+class Cheque(TypedDict, total=False):
+    banco: str
+    numero: str
+    fecha_pago: Fecha
+
+
+class MovimientoTesoreriaEntrada(TypedDict):
+    """``POST /v1/cobros`` and ``/v1/pagos``: money the connected system collected or gave back.
+
+    ``importe`` is the money that moved; the documents are settled for it plus ``retenciones_aplicadas``.
+    ``cuenta_tesoreria`` must be mapped first (``client.masters.map_treasury``).
+    """
+
+    fecha: Fecha
+    tercero: Referencia
+    medio: Literal["efectivo", "transferencia", "cheque", "cheque_diferido", "tarjeta", "pasarela", "otro"]
+    moneda: str
+    importe: Monto
+    origen: Referencia
+    cuenta_tesoreria: NotRequired[str]
+    tipo_cambio: NotRequired[str]
+    cheque: NotRequired[Cheque]
+    aplicaciones: NotRequired[list[Aplicacion]]
+    unidad_externa: NotRequired[str]
+    retenciones_aplicadas: NotRequired[list[RetencionAplicada]]
+    devolucion: NotRequired[bool]
+
+
+class ResultadoTesoreria(TypedDict, total=False):
+    """A collection or refund as the books have it: what it applied, what waits for a document, what is left."""
+
+    id: str
+    resultado: Literal["creado", "conciliado", "en_aprobacion"]
+    importe_bruto: str
+    retenciones: list[dict[str, Any]]
+    importe_neto: str
+    aplicaciones: list[Aplicacion]
+    #: Parts waiting for a document the books do not have yet; applied when it is posted.
+    pendientes: list[Aplicacion]
+    saldo_a_cuenta: str
+    origenes: list[Referencia]
+    #: The books had similar movements: a person checks it was not registered twice.
+    revisar: bool
+    anulado: bool
+
+
+class PartidaAbierta(TypedDict, total=False):
+    """A charge with a balance (``GET /v1/partidas-abiertas``): an invoice or note not fully collected or paid,
+    or an opening balance. ``documento`` and ``tercero`` come only when the calling system knows them."""
+
+    id: str
+    #: ``None`` in an opening balance; the id to apply collections and payments to.
+    documento_id: str | None
+    documento: Referencia
+    lado: Literal["cobrar", "pagar"]
+    tercero: Referencia
+    id_fiscal: str
+    moneda: str
+    importe_original: str
+    saldo: str
+    emision: str
+    vencimiento: str

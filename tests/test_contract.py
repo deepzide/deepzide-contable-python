@@ -48,6 +48,12 @@ def contract() -> dict[str, Any]:
         (types.LineaEmision, "LineaEmision"),
         (types.LecturaResultado, "LecturaResultado"),
         (types.LecturaGastos, "LecturaGastos"),
+        (types.PartidaAbierta, "PartidaAbierta"),
+        (types.LecturaMes, "LecturaMes"),
+        (types.LecturaTesoreria, "LecturaTesoreria"),
+        (types.MovimientoTesoreriaEntrada, "MovimientoTesoreriaEntrada"),
+        (types.ResultadoTesoreria, "ResultadoTesoreria"),
+        (types.Aplicacion, "Aplicacion"),
     ],
 )
 def test_each_type_matches_its_schema(contract: dict[str, Any], typed: Any, schema: str) -> None:

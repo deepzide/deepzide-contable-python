@@ -45,8 +45,14 @@ from deepzide_contable.types import (
     EventoEntrada,
     EventoRecibido,
     LecturaGastos,
+    LecturaMes,
     LecturaResultado,
+    LecturaTesoreria,
+    MapeoTesoreria,
     MapeoUnidad,
+    MovimientoTesoreriaEntrada,
+    PartidaAbierta,
+    ResultadoTesoreria,
     Sobre,
     Suscripcion,
     Tercero,
@@ -78,6 +84,11 @@ def _query_value(value: Any) -> str:
     if isinstance(value, dt.datetime | dt.date):
         return value.isoformat()
     return str(value)
+
+
+def _segment(value: str) -> str:
+    """One path segment: an external id may hold any character."""
+    return urllib.parse.quote(value, safe="")
 
 
 def stable_key(*parts: object) -> str:
@@ -156,6 +167,20 @@ class ErpEventResult:
 
 
 @dataclass(frozen=True)
+class TreasuryResult:
+    """``POST /v1/cobros`` or ``/v1/pagos``: the movement as the books have it, and how the service took it."""
+
+    resultado: ResultadoTesoreria
+    #: 201: registered now. 200: the same origin again, or (collections) the books already had it from the bank
+    #: (``resultado["resultado"] == "conciliado"``).
+    status: int
+
+    @property
+    def created(self) -> bool:
+        return self.status == 201  # noqa: PLR2004
+
+
+@dataclass(frozen=True)
 class EventPage:
     eventos: list[Sobre]
     #: Pass it as ``desde_secuencia`` next time (it is exclusive).
@@ -213,6 +238,7 @@ class ConnectorClient:
         self.subscriptions = Subscriptions(self)
         self.emissions = Emissions(self)
         self.reading = Reading(self)
+        self.treasury = Treasury(self)
 
     def for_legal_entity(self, legal_entity_id: str | uuid.UUID) -> ConnectorClient:
         """The same client (and token) with another default legal entity."""
@@ -221,7 +247,7 @@ class ConnectorClient:
         other.legal_entity_id = str(legal_entity_id)
         other.documents, other.counterparties = Documents(other), Counterparties(other)
         other.masters, other.events, other.subscriptions = Masters(other), Events(other), Subscriptions(other)
-        other.emissions, other.reading = Emissions(other), Reading(other)
+        other.emissions, other.reading, other.treasury = Emissions(other), Reading(other), Treasury(other)
         return other
 
     # --- Transport, retries and errors --------------------------------------------------------
@@ -536,6 +562,12 @@ class Masters(_Resource):
         response = self._client.request("PUT", path, json_body=centro, legal_entity_id=legal_entity_id)
         return CostCenterResult(cast(CentroCosto, response.data), response.status)
 
+    def map_treasury(self, mapeos: Sequence[MapeoTesoreria]) -> list[dict[str, Any]]:
+        """Assign each cash desk or bank account (``cuenta_tesoreria``) to a treasury account of the books;
+        repeating it replaces the mapping. Collections and refunds need it."""
+        response = self._client.request("PUT", "v1/mapeos/tesoreria", json_body=list(mapeos), with_legal_entity=False)
+        return cast(list[dict[str, Any]], response.data)
+
     def map_units(self, mapeos: Sequence[MapeoUnidad]) -> list[dict[str, Any]]:
         """Assign each location (``unidad_externa``) to a legal entity; repeating it replaces the mapping."""
         response = self._client.request("PUT", "v1/mapeos/unidades", json_body=list(mapeos), with_legal_entity=False)
@@ -574,6 +606,137 @@ class Reading(_Resource):
         params = {"desde": desde, "hasta": hasta, "centro_costo_id": centro_costo_id}
         response = self._client.request("GET", "v1/lectura/gastos", params=params, legal_entity_id=legal_entity_id)
         return cast(LecturaGastos, response.data)
+
+    def month(self, anio: int, mes: int, *, legal_entity_id: str | uuid.UUID | None = None) -> LecturaMes:
+        """Where the books of a month stand: its period, its documents and its withholding returns."""
+        params = {"anio": anio, "mes": mes}
+        response = self._client.request("GET", "v1/lectura/mes", params=params, legal_entity_id=legal_entity_id)
+        return cast(LecturaMes, response.data)
+
+    def cash(
+        self, desde: dt.date | str, hasta: dt.date | str, *, legal_entity_id: str | uuid.UUID | None = None
+    ) -> LecturaTesoreria:
+        """Collected and paid each month of the range (at most 24 months), in the functional currency."""
+        params = {"desde": desde, "hasta": hasta}
+        response = self._client.request("GET", "v1/lectura/tesoreria", params=params, legal_entity_id=legal_entity_id)
+        return cast(LecturaTesoreria, response.data)
+
+
+class Treasury(_Resource):
+    """Open items (``contable.tesoreria.leer``), and the collections and refunds the system made
+    (``contable.tesoreria.escribir``)."""
+
+    def collect(
+        self,
+        movimiento: MovimientoTesoreriaEntrada,
+        *,
+        idempotency_key: str | None = None,
+        legal_entity_id: str | uuid.UUID | None = None,
+    ) -> TreasuryResult:
+        """Register a collection (``POST /v1/cobros``). If the books already have it from the bank, it is linked
+        (``conciliado``, 200) instead of posted twice. Without a key, the key is ``cobro:<sistema>:<id_externo>``.
+
+        ``ValidationError`` with ``CUENTA_TESORERIA_NO_MAPEADA`` or ``TERCERO_NO_REPLICADO`` when a mapping or a
+        replica is missing.
+        """
+        return self._send("cobros", movimiento, idempotency_key, legal_entity_id)
+
+    def refund(
+        self,
+        movimiento: MovimientoTesoreriaEntrada,
+        *,
+        idempotency_key: str | None = None,
+        legal_entity_id: str | uuid.UUID | None = None,
+    ) -> TreasuryResult:
+        """Register money given back to a customer (``POST /v1/pagos`` with ``devolucion``): applied to the credit
+        notes it names, then to the customer's money on account."""
+        return self._send("pagos", {**movimiento, "devolucion": True}, idempotency_key, legal_entity_id)
+
+    def _send(
+        self,
+        kind: Literal["cobros", "pagos"],
+        movimiento: MovimientoTesoreriaEntrada,
+        idempotency_key: str | None,
+        legal_entity_id: str | uuid.UUID | None,
+    ) -> TreasuryResult:
+        origin = movimiento["origen"]
+        key = idempotency_key or stable_key(kind[:-1], origin["sistema"], origin["id_externo"])
+        path = "v1/cobros" if kind == "cobros" else "v1/pagos"
+        response = self._client.request(
+            "POST", path, json_body=movimiento, idempotency_key=key, legal_entity_id=legal_entity_id
+        )
+        return TreasuryResult(cast(ResultadoTesoreria, response.data), response.status)
+
+    def collection(
+        self, sistema: str, id_externo: str, *, legal_entity_id: str | uuid.UUID | None = None
+    ) -> ResultadoTesoreria:
+        """A collection the system sent, as the books have it now (``pendientes`` applied or not yet)."""
+        return self._get("cobros", sistema, id_externo, legal_entity_id)
+
+    def refund_status(
+        self, sistema: str, id_externo: str, *, legal_entity_id: str | uuid.UUID | None = None
+    ) -> ResultadoTesoreria:
+        return self._get("pagos", sistema, id_externo, legal_entity_id)
+
+    def _get(
+        self, kind: str, sistema: str, id_externo: str, legal_entity_id: str | uuid.UUID | None
+    ) -> ResultadoTesoreria:
+        who, what = _segment(sistema), _segment(id_externo)
+        path = f"v1/cobros/{who}/{what}" if kind == "cobros" else f"v1/pagos/{who}/{what}"
+        return cast(ResultadoTesoreria, self._client.request("GET", path, legal_entity_id=legal_entity_id).data)
+
+    def cancel_collection(
+        self,
+        sistema: str,
+        id_externo: str,
+        *,
+        fecha: dt.date | str | None = None,
+        legal_entity_id: str | uuid.UUID | None = None,
+    ) -> ResultadoTesoreria:
+        """Cancel a collection with its reversing entry (on ``fecha``, default today): the customer owes it again.
+        ``ConflictError`` with ``COBRO_CONCILIADO`` when the bank already reconciled it."""
+        return self._cancel("cobros", sistema, id_externo, fecha, legal_entity_id)
+
+    def cancel_refund(
+        self,
+        sistema: str,
+        id_externo: str,
+        *,
+        fecha: dt.date | str | None = None,
+        legal_entity_id: str | uuid.UUID | None = None,
+    ) -> ResultadoTesoreria:
+        return self._cancel("pagos", sistema, id_externo, fecha, legal_entity_id)
+
+    def _cancel(
+        self,
+        kind: str,
+        sistema: str,
+        id_externo: str,
+        fecha: dt.date | str | None,
+        legal_entity_id: str | uuid.UUID | None,
+    ) -> ResultadoTesoreria:
+        who, what = _segment(sistema), _segment(id_externo)
+        path = f"v1/cobros/{who}/{what}/anular" if kind == "cobros" else f"v1/pagos/{who}/{what}/anular"
+        body = {} if fecha is None else {"fecha": fecha}
+        key = stable_key("anular", kind, sistema, id_externo)
+        response = self._client.request(
+            "POST", path, json_body=body, idempotency_key=key, legal_entity_id=legal_entity_id
+        )
+        return cast(ResultadoTesoreria, response.data)
+
+    def open_items(
+        self,
+        *,
+        lado: Literal["cobrar", "pagar"] | None = None,
+        tercero_id_externo: str | None = None,
+        id_fiscal: str | None = None,
+        page_size: int = 100,
+        legal_entity_id: str | uuid.UUID | None = None,
+    ) -> Iterator[PartidaAbierta]:
+        """Every charge with a balance, page after page. ``tercero_id_externo``: the counterparty's id in the
+        calling system (replicated with ``counterparties.replicate``); an unknown one lists nothing."""
+        params = {"lado": lado, "tercero_id_externo": tercero_id_externo, "id_fiscal": id_fiscal, "limite": page_size}
+        return self._client.paginate("v1/partidas-abiertas", params, legal_entity_id=legal_entity_id)
 
 
 class Events(_Resource):
