@@ -490,6 +490,63 @@ def test_an_e_remito_goes_without_prices_and_a_pdf_comes_as_bytes(
     assert pending.value.codigo == "EMISION_NO_EMITIDA"
 
 
+def test_a_note_names_the_voucher_it_corrects_with_its_date(client: ConnectorClient, transport: FakeTransport) -> None:
+    transport.responses.append(reply(202, {"id": "em-4", "estado": "solicitada"}))
+
+    client.emissions.create(
+        {
+            "tipo_comprobante": "112",
+            "fecha_emision": dt.date(2026, 12, 22),
+            "moneda": "UYU",
+            "receptor": {"tipo_documento": "RUT", "documento": "207361370040", "nombre": "Pepito 12"},
+            "lineas": [
+                {
+                    "descripcion": "Devolución",
+                    "cantidad": Decimal(1),
+                    "precio_unitario": "100.00",
+                    "impuesto_codigo": "IVA_BASICO",
+                }
+            ],
+            "referencias": [{"tipo_comprobante": "111", "serie": "B", "numero": "77", "fecha": dt.date(2026, 6, 8)}],
+            "origen": {"sistema": "uruframe", "id_externo": "NC-1"},
+        }
+    )
+
+    assert transport.api[0].json()["referencias"] == [
+        {"tipo_comprobante": "111", "serie": "B", "numero": "77", "fecha": "2026-06-08"}
+    ]
+
+
+def test_web_access_asks_a_one_time_url_without_a_legal_entity(
+    client: ConnectorClient, transport: FakeTransport
+) -> None:
+    transport.responses.append(reply(201, {"url": "https://contable.test/acceso?ticket=t-1", "expira_en": 60}))
+
+    access = client.web_access.create(
+        {
+            "correo": "ana@uruframe.uy",
+            "destino": "/enlace/documento/d-1",
+            "modo": "embebido",
+            "tema": {"color_primario": "#0055aa", "radio": 8, "esquema": "oscuro"},
+        }
+    )
+
+    (sent,) = transport.api
+    assert (sent.method, sent.url) == ("POST", f"{BASE}/v1/accesos-web")
+    assert "DZ-Razon-Social" not in sent.headers
+    assert sent.json()["tema"] == {"color_primario": "#0055aa", "radio": 8, "esquema": "oscuro"}
+    assert access == {"url": "https://contable.test/acceso?ticket=t-1", "expira_en": 60}
+
+
+def test_web_access_for_an_unknown_email_is_not_found(client: ConnectorClient, transport: FakeTransport) -> None:
+    transport.responses.append(reply(404, {"codigo": "CUENTA_NO_ENCONTRADA", "detail": "No hay una cuenta."}))
+
+    with pytest.raises(NotFoundError) as missing:
+        client.web_access.create({"correo": "nadie@uruframe.uy"})
+
+    assert missing.value.codigo == "CUENTA_NO_ENCONTRADA"
+
+
 def test_reading_sends_the_range_and_its_filters_as_text(client: ConnectorClient, transport: FakeTransport) -> None:
     result = {"moneda": "UYU", "resultado": "450.00", "comparacion": None, "periodo_cerrado": False}
     transport.responses += [reply(200, result), reply(200, {"moneda": "UYU", "desvios": 0, "lineas": []})]
