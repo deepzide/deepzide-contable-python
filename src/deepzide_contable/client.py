@@ -32,6 +32,8 @@ from deepzide_contable import __version__
 from deepzide_contable.errors import ConnectorError, TransportError, error_for
 from deepzide_contable.transport import HttpResponse, Transport, UrllibTransport
 from deepzide_contable.types import (
+    AccesoWeb,
+    AccesoWebEntrada,
     Acuse,
     BaseComparacion,
     CentroCosto,
@@ -267,6 +269,7 @@ class ConnectorClient:
         self.emissions = Emissions(self)
         self.reading = Reading(self)
         self.treasury = Treasury(self)
+        self.web_access = WebAccess(self)
 
     def for_legal_entity(self, legal_entity_id: str | uuid.UUID) -> ConnectorClient:
         """The same client (and token) with another default legal entity."""
@@ -634,6 +637,22 @@ class Masters(_Resource):
         """Assign each location (``unidad_externa``) to a legal entity; repeating it replaces the mapping."""
         response = self._client.request("PUT", "v1/mapeos/unidades", json_body=list(mapeos), with_legal_entity=False)
         return cast(list[dict[str, Any]], response.data)
+
+
+class WebAccess(_Resource):
+    """``/v1/accesos-web`` (scope ``contable.acceso_web``): single sign-on into the accountant's web interface for a
+    person already signed in to the ERP."""
+
+    def create(self, acceso: AccesoWebEntrada) -> AccesoWeb:
+        """A one-time URL that opens the web interface with the person's session (``url``, valid ``expira_en``
+        seconds). Every call gives a new ticket, so open it right away and never cache it.
+
+        ``NotFoundError`` with ``CUENTA_NO_ENCONTRADA`` when no account of the organization has that email;
+        ``ConflictError`` with ``SIN_INTERFAZ_WEB`` (the organization has no web address configured) or
+        ``EMBEBIDO_NO_HABILITADO`` (``modo="embebido"`` and the credential has no origins to embed).
+        """
+        response = self._client.request("POST", "v1/accesos-web", json_body=acceso, with_legal_entity=False)
+        return cast(AccesoWeb, response.data)
 
 
 class Reading(_Resource):

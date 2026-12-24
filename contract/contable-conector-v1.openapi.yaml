@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: DeepZide Contable, Conector SDK
-  version: 1.1.0-rc.12
+  version: 1.1.0-rc.14
   summary: Contrato entre el módulo contable DeepZide y cualquier ERP.
   description: 'Contrato único entre el Servicio de Contabilidad DeepZide y cualquier ERP (Uruframe, Viventi, ERPs
     externos).
@@ -901,6 +901,56 @@ paths:
       security:
       - sso:
         - contable.maestros.leer
+  /v1/accesos-web:
+    post:
+      tags:
+      - Maestros
+      operationId: crearAccesoWeb
+      summary: URL de un solo uso que abre la interfaz web con la sesión ya iniciada
+      description: 'Para una persona que ya inició sesión en el ERP. `correo` es su correo: debe ser una cuenta activa
+        con acceso a la organización del token. `destino`, opcional, es una ruta de la interfaz web (por ejemplo un
+        `enlace` `/enlace/...`). La URL lleva un ticket que sirve una sola vez y dura `expira_en` segundos: el ERP la
+        abre enseguida en el navegador de la persona, en una pestaña o, con `modo: embebido`, dentro de un iframe de
+        su página. Sin `Idempotency-Key`: cada llamada da un ticket nuevo. Lo que la persona puede hacer adentro lo
+        deciden sus roles en el contable.'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AccesoWebEntrada'
+      responses:
+        '201':
+          description: URL con el ticket
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AccesoWeb'
+        '401':
+          $ref: '#/components/responses/NoAutenticado'
+        '403':
+          $ref: '#/components/responses/SinPermiso'
+        '404':
+          description: '`CUENTA_NO_ENCONTRADA`: ninguna cuenta de la organización tiene ese correo'
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problema'
+        '409':
+          description: '`SIN_INTERFAZ_WEB`: la organización no tiene configurada la dirección de la interfaz web;
+            `EMBEBIDO_NO_HABILITADO`: `modo: embebido` y la credencial no tiene orígenes para embeber'
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problema'
+        '422':
+          $ref: '#/components/responses/Invalido'
+        '429':
+          $ref: '#/components/responses/DemasiadasPeticiones'
+      x-fase: 2
+      security:
+      - sso:
+        - contable.acceso_web
   /v1/plan-cuentas:
     get:
       tags:
@@ -2183,6 +2233,7 @@ components:
             contable.socios.escribir: Informar retiros de socios
             contable.sueldos.escribir: Informar recibos de sueldo importados
             contable.importaciones.escribir: Informar los eventos de una carpeta de importación
+            contable.acceso_web: Abrir la interfaz web para una persona sin que vuelva a iniciar sesión
   parameters:
     RazonSocial:
       name: DZ-Razon-Social
@@ -2293,6 +2344,96 @@ components:
           schema:
             $ref: '#/components/schemas/Problema'
   schemas:
+    AccesoWebEntrada:
+      type: object
+      required:
+      - correo
+      properties:
+        correo:
+          type: string
+          format: email
+          maxLength: 254
+          description: Correo de la persona en el ERP; el de su cuenta en el contable.
+        destino:
+          type: string
+          maxLength: 500
+          description: Ruta de la interfaz web que se abre después de entrar, empezando por `/`. Nunca otro sitio.
+        modo:
+          type: string
+          enum:
+          - completo
+          - embebido
+          default: completo
+          description: '`completo`: la interfaz tal cual, en su propia pestaña. `embebido`: dentro de una página del
+            ERP (iframe), sin su barra lateral y con `tema`. Embebido exige que la credencial tenga `embed_origins`
+            (los orígenes https del ERP, que carga un administrador del contable); si no, 409
+            `EMBEBIDO_NO_HABILITADO`.'
+        tema:
+          $ref: '#/components/schemas/TemaErp'
+    TemaErp:
+      type: object
+      additionalProperties: false
+      description: 'Solo con `modo: embebido`: el aspecto del ERP para que la interfaz se vea como parte de él. Toda
+        clave es opcional; la que falta toma el valor propio de la interfaz. Una clave desconocida o un valor fuera de
+        lo permitido responde 422 con `campo` `tema.<clave>`.'
+      properties:
+        color_primario:
+          $ref: '#/components/schemas/ColorTema'
+        color_texto_primario:
+          $ref: '#/components/schemas/ColorTema'
+        color_fondo:
+          $ref: '#/components/schemas/ColorTema'
+        color_superficie:
+          $ref: '#/components/schemas/ColorTema'
+        color_texto:
+          $ref: '#/components/schemas/ColorTema'
+        color_texto_secundario:
+          $ref: '#/components/schemas/ColorTema'
+        color_borde:
+          $ref: '#/components/schemas/ColorTema'
+        color_exito:
+          $ref: '#/components/schemas/ColorTema'
+        color_advertencia:
+          $ref: '#/components/schemas/ColorTema'
+        color_error:
+          $ref: '#/components/schemas/ColorTema'
+        fuente:
+          type: string
+          maxLength: 100
+          pattern: ^[A-Za-z0-9 ,'-]{1,100}$
+          description: Lista de fuentes CSS, por ejemplo `Inter, sans-serif`.
+        radio:
+          type: integer
+          minimum: 0
+          maximum: 24
+          description: Radio de los bordes, en píxeles.
+        esquema:
+          type: string
+          enum:
+          - claro
+          - oscuro
+        densidad:
+          type: string
+          enum:
+          - normal
+          - compacta
+    ColorTema:
+      type: string
+      pattern: ^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$
+      description: Color `#rgb` o `#rrggbb`.
+    AccesoWeb:
+      type: object
+      required:
+      - url
+      - expira_en
+      properties:
+        url:
+          type: string
+          format: uri
+          description: '`{interfaz}/acceso?ticket={ticket}`.'
+        expira_en:
+          type: integer
+          description: Segundos que dura el ticket.
     Monto:
       type: string
       pattern: ^-?\d{1,16}(\.\d{1,2})?$
@@ -3591,6 +3732,11 @@ components:
                 type: string
               numero:
                 type: string
+              fecha:
+                type: string
+                format: date
+                description: Fecha de emisión del comprobante corregido. Algunos proveedores la exigen cuando el
+                  comprobante no lo emitió este servicio; si lo emitió, se toma de la emisión.
         adenda:
           type: string
           maxLength: 1000

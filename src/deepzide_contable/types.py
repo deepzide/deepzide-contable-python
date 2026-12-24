@@ -482,6 +482,9 @@ class ReferenciaComprobante(TypedDict):
     tipo_comprobante: str
     serie: str
     numero: str
+    #: Issue date of the corrected voucher (contract 1.1.0-rc.14). Some providers need it when the service did not
+    #: issue that voucher; when it did, the service takes it from the emission.
+    fecha: NotRequired[Fecha]
 
 
 class EmisionEntrada(TypedDict):
@@ -717,3 +720,51 @@ class PartidaAbierta(TypedDict, total=False):
     saldo: str
     emision: str
     vencimiento: str
+
+
+#: A color of the ERP's look: ``#rgb`` or ``#rrggbb``.
+ColorTema = str
+
+
+class TemaErp(TypedDict, total=False):
+    """Only with ``modo="embebido"``: the ERP's look, so the web interface reads as part of it. Every key is
+    optional; a missing one keeps the interface's own value."""
+
+    color_primario: ColorTema
+    color_texto_primario: ColorTema
+    color_fondo: ColorTema
+    color_superficie: ColorTema
+    color_texto: ColorTema
+    color_texto_secundario: ColorTema
+    color_borde: ColorTema
+    color_exito: ColorTema
+    color_advertencia: ColorTema
+    color_error: ColorTema
+    #: A CSS font list, like ``Inter, sans-serif``.
+    fuente: str
+    #: Border radius in pixels, 0 to 24.
+    radio: int
+    esquema: Literal["claro", "oscuro"]
+    densidad: Literal["normal", "compacta"]
+
+
+class AccesoWebEntrada(TypedDict):
+    """``POST /v1/accesos-web`` (contract 1.1.0-rc.13): open the web interface for a person already signed in to
+    the ERP."""
+
+    #: The person's email: an active account with access to the token's organization.
+    correo: str
+    #: A path of the web interface to open after signing in, starting with ``/`` (an ``enlace``, for example).
+    destino: NotRequired[str]
+    #: ``completo`` (default): its own tab. ``embebido``: inside an iframe of the ERP's page, with ``tema``.
+    modo: NotRequired[Literal["completo", "embebido"]]
+    tema: NotRequired[TemaErp]
+
+
+class AccesoWeb(TypedDict):
+    """A one-time URL: open it right away in the person's browser."""
+
+    #: ``{interface}/acceso?ticket={ticket}``.
+    url: str
+    #: Seconds the ticket lasts.
+    expira_en: int

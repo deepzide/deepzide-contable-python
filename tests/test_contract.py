@@ -60,6 +60,9 @@ def contract() -> dict[str, Any]:
         (types.ResultadoRemito, "ResultadoRemito"),
         (types.InventarioCerrado, "InventarioCerrado"),
         (types.EventoImportacion, "EventoImportacion"),
+        (types.AccesoWebEntrada, "AccesoWebEntrada"),
+        (types.AccesoWeb, "AccesoWeb"),
+        (types.TemaErp, "TemaErp"),
     ],
 )
 def test_each_type_matches_its_schema(contract: dict[str, Any], typed: Any, schema: str) -> None:
@@ -80,6 +83,7 @@ def test_each_type_matches_its_schema(contract: dict[str, Any], typed: Any, sche
         (types.DocumentoConciliado, "ConciliacionOrdenCompra", "documentos"),
         (types.Merma, "InventarioCerrado", "mermas"),
         (types.CostoFinal, "EventoImportacion", "costo_final"),
+        (types.ReferenciaComprobante, "EmisionEntrada", "referencias"),
     ],
 )
 def test_each_nested_type_matches_its_field(contract: dict[str, Any], typed: Any, schema: str, field: str) -> None:
